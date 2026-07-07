@@ -65,16 +65,18 @@ export function TrackInfo({ artist, title, album, trackId }: TrackInfoProps) {
         <MarqueeText
           text={title}
           className="font-semibold text-white text-sm leading-tight"
+          style={{ textShadow: '0 1px 4px rgba(0,0,0,0.7)' }}
         />
         <MarqueeText
           text={artist}
           className="text-xs"
-          style={{ color: 'rgba(186, 218, 255, 0.85)' }}
+          style={{ color: 'rgba(186, 218, 255, 0.9)', textShadow: '0 1px 4px rgba(0,0,0,0.7)' }}
         />
         <span
           style={{
             fontSize: '0.7rem',
-            color: 'rgba(148,163,184,0.75)',
+            color: 'rgba(203,213,225,0.9)',
+            textShadow: '0 1px 4px rgba(0,0,0,0.7)',
             overflow: 'hidden',
             textOverflow: 'ellipsis',
             whiteSpace: 'nowrap',
