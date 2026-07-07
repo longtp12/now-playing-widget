@@ -12,7 +12,7 @@ interface MarqueeTextProps {
  * Renders text that scrolls horizontally if it overflows its container.
  * Duplicates the text to create a seamless infinite loop when marquee is active.
  */
-function MarqueeText({ text, className = '', style }: MarqueeTextProps) {
+export function MarqueeText({ text, className = '', style }: MarqueeTextProps) {
   const { ref, shouldMarquee } = useMarqueeOverflow(text);
 
   return (

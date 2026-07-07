@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { BlurredArtBackground } from '../components/BlurredArtBackground';
+import { MarqueeText } from '../components/TrackInfo';
 import { useSetlistSongs } from '../hooks/useSetlistSongs';
 
 /**
@@ -138,36 +139,28 @@ export function UpNextOverlay() {
                 </div>
 
                 {/* Title */}
-                <div
+                <MarqueeText
+                  text={song.title}
                   style={{
                     color: 'rgba(255,255,255,0.92)',
                     fontSize: 13,
                     fontWeight: 700,
                     lineHeight: 1.3,
                     fontFamily: 'system-ui, -apple-system, sans-serif',
-                    overflow: 'hidden',
-                    whiteSpace: 'nowrap',
-                    textOverflow: 'ellipsis',
                   }}
-                >
-                  {song.title}
-                </div>
+                />
 
                 {/* Artist */}
-                <div
+                <MarqueeText
+                  text={song.artist}
                   style={{
                     color: 'rgba(255,255,255,0.60)',
                     fontSize: 11,
                     fontWeight: 500,
                     lineHeight: 1.3,
                     fontFamily: 'system-ui, -apple-system, sans-serif',
-                    overflow: 'hidden',
-                    whiteSpace: 'nowrap',
-                    textOverflow: 'ellipsis',
                   }}
-                >
-                  {song.artist}
-                </div>
+                />
               </div>
             </motion.div>
           )}
