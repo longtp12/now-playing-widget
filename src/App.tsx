@@ -2,33 +2,78 @@ import { Routes, Route } from 'react-router-dom';
 import './App.css';
 import { NowPlayingWidget } from './components/NowPlayingWidget';
 import { useLastFmNowPlaying } from './hooks/useLastFmNowPlaying';
+import { useSetlistSongs } from './hooks/useSetlistSongs';
 import { UpNextOverlay } from './pages/UpNextOverlay';
 import { UpNextControl } from './pages/UpNextControl';
+import type { NowPlayingTrack } from './hooks/useLastFmNowPlaying';
 
-export type WidgetMode = 'default' | 'compact' | 'overlay';
+/** Visual-variant param: ?style=default|compact|overlay */
+export type WidgetStyle = 'default' | 'compact' | 'overlay';
 
-function NowPlayingPage() {
+// ── Now Playing: Last.fm mode (default) ─────────────────────────────────────
+function NowPlayingDefaultView({ widgetStyle }: { widgetStyle: WidgetStyle }) {
   const { track, isLoading, error } = useLastFmNowPlaying();
-
-  const params = new URLSearchParams(window.location.search);
-  const mode = (params.get('mode') ?? 'default') as WidgetMode;
-
-  // All modes use a transparent page — the card provides its own background
   const pageStyle = {
     minHeight: '100vh',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: mode === 'overlay' ? '0' : '24px',
+    padding: widgetStyle === 'overlay' ? '0' : '24px',
     background: 'transparent',
   };
+  return (
+    <div style={pageStyle}>
+      <NowPlayingWidget track={track} isLoading={isLoading} error={error} style={widgetStyle} />
+    </div>
+  );
+}
+
+// ── Now Playing: Set-list mode (?mode=setlist) ────────────────────────────────
+// Last.fm polling is NOT started — this component only subscribes to setlist_songs.
+function NowPlayingSetlistView({ widgetStyle }: { widgetStyle: WidgetStyle }) {
+  const { songs } = useSetlistSongs();
+  const song = songs[0] ?? null;
+
+  // Map SetlistSong → NowPlayingTrack so NowPlayingWidget stays unchanged
+  const track: NowPlayingTrack | null = song
+    ? {
+        trackId: song.id,
+        artist: song.artist,
+        title: song.title,
+        album: song.album,
+        artworkUrl: song.artUrl,
+        status: 'playing',
+      }
+    : null;
+
+  const pageStyle = {
+    minHeight: '100vh',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: widgetStyle === 'overlay' ? '0' : '24px',
+    background: 'transparent',
+  };
+  return (
+    <div style={pageStyle}>
+      <NowPlayingWidget track={track} isLoading={false} error={null} style={widgetStyle} />
+    </div>
+  );
+}
+
+function NowPlayingPage() {
+  const params = new URLSearchParams(window.location.search);
+  // ?style=  → visual variant (default | compact | overlay)
+  const widgetStyle = (params.get('style') ?? 'default') as WidgetStyle;
+  // ?mode=setlist → source from set list instead of Last.fm
+  const mode = params.get('mode') ?? '';
 
   return (
     <>
       <style>{`html, body { background: transparent !important; }`}</style>
-      <div style={pageStyle}>
-        <NowPlayingWidget track={track} isLoading={isLoading} error={error} mode={mode} />
-      </div>
+      {mode === 'setlist'
+        ? <NowPlayingSetlistView widgetStyle={widgetStyle} />
+        : <NowPlayingDefaultView widgetStyle={widgetStyle} />}
     </>
   );
 }

@@ -5,13 +5,13 @@ import { PlaybackStatusIndicator } from "./PlaybackStatusIndicator";
 import { BlurredArtBackground } from "./BlurredArtBackground";
 import { useDominantColor } from "../hooks/useDominantColor";
 import type { NowPlayingTrack } from "../hooks/useLastFmNowPlaying";
-import type { WidgetMode } from "../App";
+import type { WidgetStyle } from "../App";
 
 interface NowPlayingWidgetProps {
   track: NowPlayingTrack | null;
   isLoading: boolean;
   error: string | null;
-  mode?: WidgetMode;
+  style?: WidgetStyle;
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -21,9 +21,9 @@ const STATUS_LABELS: Record<string, string> = {
 };
 
 /**
- * Glassmorphism card that shows the current Last.fm scrobble state.
+ * Glassmorphism card that shows the current scrobble / set-list state.
  *
- * Modes (set via ?mode= URL param):
+ * Styles (set via ?style= URL param):
  *   default  — full card with glow, all info visible
  *   compact  — smaller disc + card, album line hidden
  *   overlay  — no card chrome (transparent), floats directly on stream canvas
@@ -32,7 +32,7 @@ export function NowPlayingWidget({
   track,
   isLoading,
   error,
-  mode = "default",
+  style = "default",
 }: NowPlayingWidgetProps) {
   const dominantColor = useDominantColor(track?.artworkUrl ?? null);
 
@@ -40,8 +40,8 @@ export function NowPlayingWidget({
   const glowAlpha = (a: number) =>
     `rgba(${glowRgb[0]}, ${glowRgb[1]}, ${glowRgb[2]}, ${a})`;
 
-  const isCompact = mode === "compact";
-  const isOverlay = mode === "overlay";
+  const isCompact = style === "compact";
+  const isOverlay = style === "overlay";
 
   const discSize = isCompact ? 72 : 120;
   const cardPadding = isCompact ? "14px 16px" : "20px 22px";

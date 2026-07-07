@@ -49,6 +49,56 @@ Open <http://localhost:5173>.
 
 ---
 
+## Set List Mode
+
+A set-list-driven mode lets both overlays source track data from a shared, live-reorderable queue instead of (or in addition to) Last.fm.
+
+### How it works
+
+| Overlay | `?mode` absent (default) | `?mode=setlist` |
+|---|---|---|
+| **Now Playing** (`/`) | Polls Last.fm as usual | Displays `songs[0]` from the set list |
+| **Up Next** (`/up-next`) | Displays `songs[0]` from the set list | Displays `songs[1]` from the set list |
+
+The control panel (`/up-next/control`) always manages the same set list regardless of which mode any overlay is using.
+
+### URL params
+
+| Param | Values | Effect |
+|---|---|---|
+| `?style=` | `default` (default), `compact`, `overlay` | Visual variant — replaces the old `?mode=` visual param |
+| `?mode=` | *(absent)* or `setlist` | Data source — absent = Last.fm / set list index 0; `setlist` = set list index 0 or 1 |
+
+Params are independent and combinable:
+
+```
+/                           → Now Playing, default style, Last.fm source
+/?style=compact             → Now Playing, compact card, Last.fm source
+/?mode=setlist              → Now Playing, default style, set list songs[0]
+/?style=compact&mode=setlist → Now Playing, compact card, set list songs[0]
+
+/up-next                    → Up Next overlay, set list songs[0]
+/up-next?mode=setlist       → Up Next overlay, set list songs[1]
+```
+
+### Example OBS Browser Source URLs
+
+**Default mode** (Now Playing = Last.fm, Up Next = 1st in list):
+```
+https://your-site.netlify.app/
+https://your-site.netlify.app/up-next
+```
+
+**Set-list mode** (Now Playing = 1st in list, Up Next = 2nd in list):
+```
+https://your-site.netlify.app/?mode=setlist
+https://your-site.netlify.app/up-next?mode=setlist
+```
+
+Both modes use the same control panel at `/up-next/control` — search for tracks, reorder with ↑/↓, and remove with ×.
+
+---
+
 ## Getting YouTube Scrobbles into Last.fm
 
 Last.fm does **not** pull from YouTube directly — it only shows music that has been *scrobbled* (reported) to your account. To scrobble YouTube playback automatically, install a browser extension that intercepts YouTube and forwards track data to Last.fm:
@@ -74,16 +124,22 @@ If you play YouTube Music on Android, [Pano Scrobbler](https://play.google.com/s
 src/
   types/
     lastfm.ts                  # Typed Last.fm API response interfaces
+    upnext.ts                  # UpNextState, SetlistSong, ItunesTrack types
   hooks/
     useLastFmNowPlaying.ts     # Polling, visibility handling, now-playing detection
+    useSetlistSongs.ts         # Supabase realtime set list (add/remove/reorder)
     useDominantColor.ts        # Canvas-based dominant color extraction
     useMarqueeOverflow.ts      # Detects text overflow for conditional marquee
+    useTrackSearch.ts          # iTunes search with debounce + artist-boost ranking
   components/
     AlbumArt.tsx               # Vinyl disc, rotation, ripple, ambient blobs
     TrackInfo.tsx              # Title/artist crossfade + marquee
     PlaybackStatusIndicator.tsx # Animated bars / paused / offline icons
     NowPlayingWidget.tsx       # Glassmorphism card, composes all subcomponents
-  App.tsx                      # Root — renders widget on a dark gradient background
+  pages/
+    UpNextOverlay.tsx          # OBS overlay — reads set list, respects ?mode=setlist
+    UpNextControl.tsx          # Set list builder control panel
+  App.tsx                      # Routes; NowPlayingPage splits on ?mode=setlist
 ```
 
 ## Tech Stack
@@ -92,12 +148,12 @@ src/
 - [Framer Motion](https://www.framer.com/motion/) — all animations
 - [Tailwind CSS v4](https://tailwindcss.com) — utility classes
 - [Last.fm API](https://www.last.fm/api) — `user.getrecenttracks`
-- [Supabase](https://supabase.com) — realtime Up Next state sync
+- [Supabase](https://supabase.com) — realtime set list sync
 - [React Router DOM](https://reactrouter.com) — client-side routing
 
 ---
 
-## Up Next Feature
+## Up Next / Set List Feature
 
 Shows an upcoming track overlay in OBS, controlled privately from any device via a web UI.
 
@@ -105,9 +161,9 @@ Shows an upcoming track overlay in OBS, controlled privately from any device via
 
 | Route | Purpose |
 |---|---|
-| `/` | Now Playing widget (existing, unchanged) |
+| `/` | Now Playing widget (Last.fm or set list depending on `?mode`) |
 | `/up-next` | **OBS Browser Source** — overlay card, transparent background |
-| `/up-next/control` | **Private control panel** — iTunes search UI to set the next track |
+| `/up-next/control` | **Private control panel** — set list builder |
 
 ### 1. Create a Supabase project
 
@@ -139,15 +195,16 @@ In your Netlify site: **Site settings → Environment variables**, add:
 
 The deployed `/up-next` overlay needs these to reach Supabase.
 
-### 4. Add `/up-next` as an OBS Browser Source
+### 4. Add overlays as OBS Browser Sources
 
 1. In OBS, **Sources → + → Browser**.
-2. URL: `https://your-site.netlify.app/up-next` (or `http://localhost:5173/up-next` for local testing).
-3. Recommended dimensions: **300 × 100** px (or scale to taste — the card is 260 px wide).
+2. URL: use one of the example URLs from the Set List Mode section above.
+3. Recommended dimensions: **300 × 100** px for Up Next; **420 × 160** px for Now Playing.
 4. Check **"Shutdown source when not visible"** to save resources.
-5. The overlay renders nothing when no track is queued — safe to always show.
+5. Both overlays render nothing when the set list is empty — safe to always show.
 
 ### 5. Use the control panel
 
-Bookmark `https://your-site.netlify.app/up-next/control` privately (never add it to OBS). Search for a track, click it to set the Up Next overlay, or hit **Clear** to hide it.
+Bookmark `https://your-site.netlify.app/up-next/control` privately (never add it to OBS). Search for tracks, add them to the list, reorder with ↑/↓ arrows, and remove with ×.
+
 

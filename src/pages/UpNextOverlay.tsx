@@ -1,6 +1,17 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { BlurredArtBackground } from '../components/BlurredArtBackground';
-import { useUpNextStore } from '../hooks/useUpNextStore';
+import { useSetlistSongs } from '../hooks/useSetlistSongs';
+
+/**
+ * Up Next overlay always sources from the set list (setlist_songs table).
+ *
+ *   default mode (?mode absent) → displays songs[0]  (1st in list)
+ *   ?mode=setlist               → displays songs[1]  (2nd in list)
+ *
+ * The distinction exists because in default mode Now Playing reads from
+ * Last.fm, so Up Next shows the first queued song. In setlist mode, Now
+ * Playing shows songs[0], so Up Next shows songs[1].
+ */
 
 /** Skip-forward icon — static SVG, no animation. */
 function SkipIcon() {
@@ -17,10 +28,15 @@ function SkipIcon() {
 }
 
 export function UpNextOverlay() {
-  const { upNext } = useUpNextStore();
+  const { songs } = useSetlistSongs();
 
-  const hasValidArt = Boolean(upNext.artUrl);
-  const isPopulated = Boolean(upNext.title && upNext.artist);
+  const params = new URLSearchParams(window.location.search);
+  // ?mode=setlist → Now Playing is showing songs[0], so Up Next shows songs[1]
+  const isSetlistMode = params.get('mode') === 'setlist';
+  const song = isSetlistMode ? (songs[1] ?? null) : (songs[0] ?? null);
+
+  const hasValidArt = Boolean(song?.artUrl);
+  const isPopulated = Boolean(song?.title && song?.artist);
 
   return (
     <>
@@ -36,7 +52,7 @@ export function UpNextOverlay() {
         }}
       >
         <AnimatePresence>
-          {isPopulated && (
+          {isPopulated && song && (
             <motion.div
               key="up-next-card"
               initial={{ opacity: 0, y: 8 }}
@@ -64,7 +80,7 @@ export function UpNextOverlay() {
             >
               {/* Blurred art background — dimmed for the overlay */}
               <BlurredArtBackground
-                artUrl={upNext.artUrl}
+                artUrl={song.artUrl}
                 hasValidArt={hasValidArt}
                 dimmed
               />
@@ -82,9 +98,9 @@ export function UpNextOverlay() {
                   background: 'rgba(255,255,255,0.06)',
                 }}
               >
-                {hasValidArt && upNext.artUrl && (
+                {hasValidArt && song.artUrl && (
                   <img
-                    src={upNext.artUrl}
+                    src={song.artUrl}
                     alt=""
                     style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                   />
@@ -134,7 +150,7 @@ export function UpNextOverlay() {
                     textOverflow: 'ellipsis',
                   }}
                 >
-                  {upNext.title}
+                  {song.title}
                 </div>
 
                 {/* Artist */}
@@ -150,7 +166,7 @@ export function UpNextOverlay() {
                     textOverflow: 'ellipsis',
                   }}
                 >
-                  {upNext.artist}
+                  {song.artist}
                 </div>
               </div>
             </motion.div>
@@ -160,3 +176,4 @@ export function UpNextOverlay() {
     </>
   );
 }
+

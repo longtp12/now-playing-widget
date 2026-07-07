@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useUpNextStore } from '../hooks/useUpNextStore';
+import { useSetlistSongs } from '../hooks/useSetlistSongs';
 import { useTrackSearch } from '../hooks/useTrackSearch';
 import type { ItunesTrack } from '../types/upnext';
 
@@ -33,21 +33,53 @@ function ConnectionDot({ status }: { readonly status: 'connecting' | 'subscribed
   );
 }
 
+function ArrowButton({
+  direction,
+  disabled,
+  onClick,
+}: {
+  direction: 'up' | 'down';
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      style={{
+        background: 'transparent',
+        border: '1px solid rgba(255,255,255,0.12)',
+        borderRadius: 5,
+        color: disabled ? '#444' : '#aaa',
+        fontSize: 12,
+        width: 26,
+        height: 26,
+        cursor: disabled ? 'default' : 'pointer',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexShrink: 0,
+      }}
+    >
+      {direction === 'up' ? '↑' : '↓'}
+    </button>
+  );
+}
+
 export function UpNextControl() {
   const [query, setQuery] = useState('');
-  const { upNext, connectionStatus, setUpNext, clearUpNext } = useUpNextStore();
+  const { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown } = useSetlistSongs();
   const { results, isLoading, error } = useTrackSearch(query);
 
   const handleSelect = (track: ItunesTrack) => {
-    setUpNext({
+    addSong({
       title: track.trackName,
       artist: track.artistName,
+      album: track.collectionName ?? '',
       artUrl: upgradeArtUrl(track.artworkUrl100),
     });
     setQuery('');
   };
-
-  const hasCurrentTrack = Boolean(upNext.title || upNext.artist);
 
   return (
     <div
@@ -61,56 +93,17 @@ export function UpNextControl() {
       }}
     >
       {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24 }}>
-        <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>Up Next — Control Panel</h1>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+        <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>Set List Control Panel</h1>
         <ConnectionDot status={connectionStatus} />
       </div>
 
-      {/* Current state */}
-      {hasCurrentTrack && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 12,
-            background: '#1e1e1e',
-            borderRadius: 10,
-            padding: '12px 14px',
-            marginBottom: 20,
-          }}
-        >
-          {upNext.artUrl && (
-            <img
-              src={upNext.artUrl}
-              alt=""
-              style={{ width: 44, height: 44, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
-            />
-          )}
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 13, fontWeight: 600, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {upNext.title}
-            </div>
-            <div style={{ fontSize: 12, color: '#888', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {upNext.artist}
-            </div>
-          </div>
-          <button
-            onClick={clearUpNext}
-            style={{
-              background: 'rgba(255,255,255,0.08)',
-              border: '1px solid rgba(255,255,255,0.12)',
-              borderRadius: 6,
-              color: '#ccc',
-              fontSize: 12,
-              padding: '6px 12px',
-              cursor: 'pointer',
-              flexShrink: 0,
-            }}
-          >
-            Clear
-          </button>
-        </div>
-      )}
+      {/* Helper note */}
+      <p style={{ margin: '0 0 22px', fontSize: 12, color: '#666', lineHeight: 1.5 }}>
+        This list always feeds the <strong style={{ color: '#888' }}>Up Next</strong> overlay.
+        It also feeds the <strong style={{ color: '#888' }}>Now Playing</strong> overlay when that
+        URL includes <code style={{ color: '#aaa' }}>?mode=setlist</code>.
+      </p>
 
       {/* Search input */}
       <div style={{ position: 'relative', marginBottom: 6 }}>
@@ -118,7 +111,7 @@ export function UpNextControl() {
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search for a track…"
+          placeholder="Search for a track to add…"
           style={{
             width: '100%',
             background: '#1e1e1e',
@@ -147,17 +140,17 @@ export function UpNextControl() {
         )}
       </div>
 
-      {/* Inline error */}
+      {/* Inline search error */}
       {error && (
         <div style={{ fontSize: 12, color: '#ef4444', marginBottom: 8 }}>{error}</div>
       )}
 
-      {/* Results list */}
+      {/* Search results dropdown */}
       {results.length > 0 && (
         <ul
           style={{
             listStyle: 'none',
-            margin: 0,
+            margin: '0 0 20px',
             padding: 0,
             background: '#1a1a1a',
             borderRadius: 10,
@@ -205,7 +198,7 @@ export function UpNextControl() {
                   <div
                     style={{
                       fontSize: 12,
-                      color: '#aaa',
+                      color: '#888',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
                       whiteSpace: 'nowrap',
@@ -214,16 +207,141 @@ export function UpNextControl() {
                     {track.artistName}
                   </div>
                 </div>
+                <span style={{ fontSize: 11, color: '#555', flexShrink: 0 }}>+ Add</span>
               </button>
             </li>
           ))}
         </ul>
       )}
 
-      {/* Empty state */}
-      {!isLoading && query.trim() && results.length === 0 && !error && (
-        <div style={{ fontSize: 13, color: '#666', paddingTop: 8 }}>No results found.</div>
+      {/* Set list */}
+      {songs.length === 0 ? (
+        <div
+          style={{
+            textAlign: 'center',
+            color: '#444',
+            fontSize: 13,
+            padding: '32px 0',
+            border: '1px dashed #2a2a2a',
+            borderRadius: 10,
+          }}
+        >
+          Your set list is empty — search above to add songs.
+        </div>
+      ) : (
+        <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {songs.map((song, idx) => {
+            const isFirst = idx === 0;
+            const isLast = idx === songs.length - 1;
+            const rowLabel = idx === 0 ? '1st in list' : idx === 1 ? '2nd in list' : `${idx + 1}th in list`;
+
+            return (
+              <li
+                key={song.id}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  background: '#1a1a1a',
+                  borderRadius: 10,
+                  padding: '10px 12px',
+                  border: '1px solid #2a2a2a',
+                }}
+              >
+                {/* Position label */}
+                <span
+                  style={{
+                    fontSize: 10,
+                    color: '#555',
+                    fontWeight: 600,
+                    letterSpacing: '0.05em',
+                    textTransform: 'uppercase',
+                    minWidth: 52,
+                    flexShrink: 0,
+                  }}
+                >
+                  {rowLabel}
+                </span>
+
+                {/* Artwork */}
+                {song.artUrl ? (
+                  <img
+                    src={song.artUrl}
+                    alt=""
+                    style={{ width: 40, height: 40, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
+                  />
+                ) : (
+                  <div
+                    style={{
+                      width: 40,
+                      height: 40,
+                      borderRadius: 6,
+                      background: '#2a2a2a',
+                      flexShrink: 0,
+                    }}
+                  />
+                )}
+
+                {/* Title / Artist */}
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div
+                    style={{
+                      fontSize: 13,
+                      fontWeight: 600,
+                      color: '#fff',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {song.title}
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 12,
+                      color: '#888',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {song.artist}
+                  </div>
+                </div>
+
+                {/* Controls */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                  <ArrowButton direction="up" disabled={isFirst} onClick={() => moveSongUp(song.id)} />
+                  <ArrowButton direction="down" disabled={isLast} onClick={() => moveSongDown(song.id)} />
+                  <button
+                    onClick={() => removeSong(song.id)}
+                    style={{
+                      background: 'transparent',
+                      border: '1px solid rgba(255,255,255,0.12)',
+                      borderRadius: 5,
+                      color: '#888',
+                      fontSize: 14,
+                      width: 26,
+                      height: 26,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                    }}
+                    onMouseEnter={(e) => (e.currentTarget.style.color = '#ef4444')}
+                    onMouseLeave={(e) => (e.currentTarget.style.color = '#888')}
+                    aria-label="Remove"
+                  >
+                    ×
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
       )}
     </div>
   );
 }
+

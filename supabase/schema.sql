@@ -1,24 +1,32 @@
--- Up Next state table — single-row design (id is always 1).
+-- ============================================================
+-- MIGRATION NOTE
+-- If you previously created up_next_state from an older version
+-- of this schema, drop it before running the new section below:
+--
+--   drop table if exists up_next_state;
+--
+-- The set-list model (setlist_songs) fully replaces it.
+-- ============================================================
+
+-- Set-list table — single-row design (id is always 1).
+-- The full ordered song array is stored as JSONB.
 -- Run this once in your Supabase project's SQL Editor.
 
-create table up_next_state (
+create table setlist_songs (
   id int primary key default 1,
-  title text,
-  artist text,
-  art_url text,
-  updated_at timestamptz default now(),
+  songs jsonb not null default '[]',
   constraint single_row check (id = 1)
 );
 
-insert into up_next_state (id) values (1);
+insert into setlist_songs (id) values (1);
 
 -- Row Level Security
 -- Wide-open read + update policies are intentional: this is a single-user
 -- personal tool. Protection comes from keeping the anon key private via env
 -- vars (.env is gitignored). No user auth is needed for this use case.
-alter table up_next_state enable row level security;
-create policy "public read"  on up_next_state for select using (true);
-create policy "public write" on up_next_state for update using (true);
+alter table setlist_songs enable row level security;
+create policy "public read"  on setlist_songs for select using (true);
+create policy "public write" on setlist_songs for update using (true);
 
--- Enable realtime so the overlay receives live pushes when the control panel writes
-alter publication supabase_realtime add table up_next_state;
+-- Enable realtime so overlays receive live pushes when the control panel writes
+alter publication supabase_realtime add table setlist_songs;
