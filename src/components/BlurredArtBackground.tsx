@@ -48,7 +48,7 @@ export function BlurredArtBackground({ artUrl, hasValidArt }: BlurredArtBackgrou
             backgroundSize: 'cover',
             backgroundPosition: 'center',
             // Scale up to keep blurred edges outside the overflow-hidden boundary
-            transform: 'scale(1.0)', // tune: 1.5–1.8
+            transform: 'scale(1.3)', // tune: 1.5–1.8
             filter: 'blur(10px) brightness(0.75)', // tune: blur 20–28px, brightness 0.7–0.85
             willChange: 'transform',
           }}
