@@ -1,10 +1,13 @@
+import { Routes, Route } from 'react-router-dom';
 import './App.css';
 import { NowPlayingWidget } from './components/NowPlayingWidget';
 import { useLastFmNowPlaying } from './hooks/useLastFmNowPlaying';
+import { UpNextOverlay } from './pages/UpNextOverlay';
+import { UpNextControl } from './pages/UpNextControl';
 
 export type WidgetMode = 'default' | 'compact' | 'overlay';
 
-function App() {
+function NowPlayingPage() {
   const { track, isLoading, error } = useLastFmNowPlaying();
 
   const params = new URLSearchParams(window.location.search);
@@ -27,6 +30,16 @@ function App() {
         <NowPlayingWidget track={track} isLoading={isLoading} error={error} mode={mode} />
       </div>
     </>
+  );
+}
+
+function App() {
+  return (
+    <Routes>
+      <Route path="/" element={<NowPlayingPage />} />
+      <Route path="/up-next" element={<UpNextOverlay />} />
+      <Route path="/up-next/control" element={<UpNextControl />} />
+    </Routes>
   );
 }
 

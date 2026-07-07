@@ -1,8 +1,10 @@
 import { AnimatePresence, motion } from 'framer-motion';
 
 interface BlurredArtBackgroundProps {
-  artUrl: string | null;
-  hasValidArt: boolean;
+  readonly artUrl: string | null;
+  readonly hasValidArt: boolean;
+  /** When true, renders a darker, more desaturated blur — used by the Up Next overlay. */
+  readonly dimmed?: boolean;
 }
 
 /**
@@ -27,7 +29,7 @@ interface BlurredArtBackgroundProps {
  * When no valid artwork exists, nothing is rendered and the card falls back to
  * its existing solid/tinted background unchanged.
  */
-export function BlurredArtBackground({ artUrl, hasValidArt }: BlurredArtBackgroundProps) {
+export function BlurredArtBackground({ artUrl, hasValidArt, dimmed = false }: BlurredArtBackgroundProps) {
   if (!hasValidArt || !artUrl) return null;
 
   return (
@@ -49,7 +51,10 @@ export function BlurredArtBackground({ artUrl, hasValidArt }: BlurredArtBackgrou
             backgroundPosition: 'center',
             // Scale up to keep blurred edges outside the overflow-hidden boundary
             transform: 'scale(1.3)', // tune: 1.5–1.8
-            filter: 'blur(10px) brightness(0.75)', // tune: blur 20–28px, brightness 0.7–0.85
+            filter: dimmed
+              // ? 'blur(18px) brightness(0.6)'
+              ? 'blur(10px) brightness(0.75)'
+              : 'blur(10px) brightness(0.75)', // tune: blur 20–28px, brightness 0.7–0.85
             willChange: 'transform',
           }}
         />

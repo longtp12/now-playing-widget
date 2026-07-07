@@ -92,3 +92,62 @@ src/
 - [Framer Motion](https://www.framer.com/motion/) — all animations
 - [Tailwind CSS v4](https://tailwindcss.com) — utility classes
 - [Last.fm API](https://www.last.fm/api) — `user.getrecenttracks`
+- [Supabase](https://supabase.com) — realtime Up Next state sync
+- [React Router DOM](https://reactrouter.com) — client-side routing
+
+---
+
+## Up Next Feature
+
+Shows an upcoming track overlay in OBS, controlled privately from any device via a web UI.
+
+### Routes
+
+| Route | Purpose |
+|---|---|
+| `/` | Now Playing widget (existing, unchanged) |
+| `/up-next` | **OBS Browser Source** — overlay card, transparent background |
+| `/up-next/control` | **Private control panel** — iTunes search UI to set the next track |
+
+### 1. Create a Supabase project
+
+1. Go to [supabase.com](https://supabase.com) → New project.
+2. Open the **SQL Editor** and paste + run the contents of `supabase/schema.sql`.
+3. From **Settings → API**, copy:
+   - **Project URL** → `VITE_SUPABASE_URL`
+   - **anon public** key → `VITE_SUPABASE_PUBLISHABLE_KEY` *(never use the service_role key)*
+
+### 2. Set environment variables locally
+
+```bash
+cp .env.example .env
+```
+
+Add to `.env`:
+
+```
+VITE_SUPABASE_URL=https://your-project-id.supabase.co
+VITE_SUPABASE_PUBLISHABLE_KEY=your-anon-public-key-here
+```
+
+### 3. Set environment variables on Netlify
+
+In your Netlify site: **Site settings → Environment variables**, add:
+
+- `VITE_SUPABASE_URL`
+- `VITE_SUPABASE_PUBLISHABLE_KEY`
+
+The deployed `/up-next` overlay needs these to reach Supabase.
+
+### 4. Add `/up-next` as an OBS Browser Source
+
+1. In OBS, **Sources → + → Browser**.
+2. URL: `https://your-site.netlify.app/up-next` (or `http://localhost:5173/up-next` for local testing).
+3. Recommended dimensions: **300 × 100** px (or scale to taste — the card is 260 px wide).
+4. Check **"Shutdown source when not visible"** to save resources.
+5. The overlay renders nothing when no track is queued — safe to always show.
+
+### 5. Use the control panel
+
+Bookmark `https://your-site.netlify.app/up-next/control` privately (never add it to OBS). Search for a track, click it to set the Up Next overlay, or hit **Clear** to hide it.
+
