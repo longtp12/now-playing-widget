@@ -233,7 +233,7 @@ export function UpNextControl() {
           {songs.map((song, idx) => {
             const isFirst = idx === 0;
             const isLast = idx === songs.length - 1;
-            const rowLabel = idx === 0 ? '1st in list' : idx === 1 ? '2nd in list' : `${idx + 1}th in list`;
+            const rowLabel = idx + 1;
 
             return (
               <li
@@ -256,7 +256,7 @@ export function UpNextControl() {
                     fontWeight: 600,
                     letterSpacing: '0.05em',
                     textTransform: 'uppercase',
-                    minWidth: 52,
+                    minWidth: 22,
                     flexShrink: 0,
                   }}
                 >
