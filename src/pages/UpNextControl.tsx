@@ -112,13 +112,17 @@ export function UpNextControl() {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search for a track to add…"
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
           style={{
             width: '100%',
             background: '#1e1e1e',
             border: '1px solid #333',
             borderRadius: 8,
             color: '#fff',
-            fontSize: 14,
+            fontSize: 16, // ≥16px prevents iOS Safari from auto-zooming the viewport
             padding: '10px 12px',
             boxSizing: 'border-box',
             outline: 'none',
@@ -174,10 +178,10 @@ export function UpNextControl() {
                   cursor: 'pointer',
                   textAlign: 'left',
                   color: '#fff',
+                  touchAction: 'manipulation', // removes 300ms tap delay on mobile
                 }}
                 onMouseEnter={(e) => (e.currentTarget.style.background = '#252525')}
-                onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-              >
+                onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}>
                 <img
                   src={track.artworkUrl100}
                   alt=""
