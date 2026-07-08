@@ -4,7 +4,7 @@ import type { ItunesTrack, ItunesSearchResponse } from '../types/upnext';
 const SEARCH_ENDPOINT = '/api/search';
 const DEBOUNCE_MS = 300;
 const DISPLAY_LIMIT = 8;
-const FETCH_LIMIT = 25;
+// const FETCH_LIMIT = 25;
 
 interface UseTrackSearchResult {
   results: ItunesTrack[];
