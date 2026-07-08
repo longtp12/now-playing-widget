@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import type { ItunesTrack, ItunesSearchResponse } from '../types/upnext';
 
-const ITUNES_ENDPOINT = 'https://itunes.apple.com/search';
+const SEARCH_ENDPOINT = '/api/search';
 const DEBOUNCE_MS = 300;
 const DISPLAY_LIMIT = 8;
 const FETCH_LIMIT = 25;
@@ -56,14 +56,8 @@ export function useTrackSearch(query: string): UseTrackSearchResult {
       setError(null);
 
       try {
-        const url = new URL(ITUNES_ENDPOINT);
-        url.searchParams.set('term', trimmed);
-        url.searchParams.set('media', 'music');
-        url.searchParams.set('entity', 'song');
-        url.searchParams.set('limit', String(FETCH_LIMIT));
-
-        const res = await fetch(url.toString(), { signal: controller.signal });
-        if (!res.ok) throw new Error(`iTunes responded with ${res.status}`);
+        const res = await fetch(`${SEARCH_ENDPOINT}?term=${encodeURIComponent(trimmed)}`, { signal: controller.signal });
+        if (!res.ok) throw new Error(`Search responded with ${res.status}`);
 
         const data: ItunesSearchResponse = await res.json();
         setResults(rankResults(data.results, trimmed));

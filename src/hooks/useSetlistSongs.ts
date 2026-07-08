@@ -13,6 +13,17 @@ export interface UseSetlistSongsResult {
   moveSongDown: (id: string) => Promise<void>;
 }
 
+/** UUID fallback for non-secure contexts (HTTP on mobile LAN, older Safari). */
+function generateId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+  });
+}
+
 export function useSetlistSongs(): UseSetlistSongsResult {
   const [songs, setSongs] = useState<SetlistSong[]>([]);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('connecting');
@@ -64,42 +75,34 @@ export function useSetlistSongs(): UseSetlistSongsResult {
   }, []);
 
   const addSong = useCallback(async (song: Omit<SetlistSong, 'id'>) => {
-    setSongs((prev) => {
-      const next = [...prev, { ...song, id: crypto.randomUUID() }];
-      updateSongs(next);
-      return next;
-    });
-  }, [updateSongs]);
+    const next = [...songs, { ...song, id: generateId() }];
+    setSongs(next);
+    await updateSongs(next);
+  }, [songs, updateSongs]);
 
   const removeSong = useCallback(async (id: string) => {
-    setSongs((prev) => {
-      const next = prev.filter((s) => s.id !== id);
-      updateSongs(next);
-      return next;
-    });
-  }, [updateSongs]);
+    const next = songs.filter((s) => s.id !== id);
+    setSongs(next);
+    await updateSongs(next);
+  }, [songs, updateSongs]);
 
   const moveSongUp = useCallback(async (id: string) => {
-    setSongs((prev) => {
-      const idx = prev.findIndex((s) => s.id === id);
-      if (idx <= 0) return prev;
-      const next = [...prev];
-      [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
-      updateSongs(next);
-      return next;
-    });
-  }, [updateSongs]);
+    const idx = songs.findIndex((s) => s.id === id);
+    if (idx <= 0) return;
+    const next = [...songs];
+    [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+    setSongs(next);
+    await updateSongs(next);
+  }, [songs, updateSongs]);
 
   const moveSongDown = useCallback(async (id: string) => {
-    setSongs((prev) => {
-      const idx = prev.findIndex((s) => s.id === id);
-      if (idx < 0 || idx >= prev.length - 1) return prev;
-      const next = [...prev];
-      [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
-      updateSongs(next);
-      return next;
-    });
-  }, [updateSongs]);
+    const idx = songs.findIndex((s) => s.id === id);
+    if (idx < 0 || idx >= songs.length - 1) return;
+    const next = [...songs];
+    [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+    setSongs(next);
+    await updateSongs(next);
+  }, [songs, updateSongs]);
 
   return { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown };
 }
