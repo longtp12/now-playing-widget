@@ -38,7 +38,7 @@ function ArrowButton({
   disabled,
   onClick,
 }: {
-  direction: 'up' | 'down';
+  direction: 'up' | 'down' | 'first';
   disabled: boolean;
   onClick: () => void;
 }) {
@@ -61,14 +61,16 @@ function ArrowButton({
         flexShrink: 0,
       }}
     >
-      {direction === 'up' ? '↑' : '↓'}
+      {direction === 'up' && '↑'}
+      {direction === 'down' && '↓'}
+      {direction === 'first' && '↑↑'}
     </button>
   );
 }
 
 export function UpNextControl() {
   const [query, setQuery] = useState('');
-  const { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown } = useSetlistSongs();
+  const { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst } = useSetlistSongs();
   const { results, isLoading, error } = useTrackSearch(query);
 
   const handleSelect = (track: ItunesTrack) => {
@@ -315,6 +317,7 @@ export function UpNextControl() {
 
                 {/* Controls */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                  <ArrowButton direction="first" disabled={isFirst} onClick={() => moveSongFirst(song.id)} />
                   <ArrowButton direction="up" disabled={isFirst} onClick={() => moveSongUp(song.id)} />
                   <ArrowButton direction="down" disabled={isLast} onClick={() => moveSongDown(song.id)} />
                   <button

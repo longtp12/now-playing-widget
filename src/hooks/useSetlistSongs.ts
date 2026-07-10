@@ -11,6 +11,7 @@ export interface UseSetlistSongsResult {
   removeSong: (id: string) => Promise<void>;
   moveSongUp: (id: string) => Promise<void>;
   moveSongDown: (id: string) => Promise<void>;
+  moveSongFirst: (id: string) => Promise<void>;
 }
 
 /** UUID fallback for non-secure contexts (HTTP on mobile LAN, older Safari). */
@@ -103,6 +104,16 @@ export function useSetlistSongs(): UseSetlistSongsResult {
     setSongs(next);
     await updateSongs(next);
   }, [songs, updateSongs]);
+  
+  const moveSongFirst = useCallback(async (id: string) => {
+  const idx = songs.findIndex((s) => s.id === id);
+  if (idx <= 0) return;
+  const next = [...songs];
+  const [song] = next.splice(idx, 1);
+  next.unshift(song);
+  setSongs(next);
+  await updateSongs(next);
+}, [songs, updateSongs]);
 
-  return { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown };
+  return { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst };
 }
