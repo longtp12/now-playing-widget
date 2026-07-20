@@ -1,7 +1,24 @@
-import { useState } from 'react';
+import React, { useState } from 'react';
+import {
+  DndContext,
+  PointerSensor,
+  TouchSensor,
+  KeyboardSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from '@dnd-kit/core';
+import {
+  SortableContext,
+  verticalListSortingStrategy,
+  useSortable,
+  arrayMove,
+  sortableKeyboardCoordinates,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import { useSetlistSongs } from '../hooks/useSetlistSongs';
 import { useTrackSearch } from '../hooks/useTrackSearch';
-import type { ItunesTrack } from '../types/upnext';
+import type { ItunesTrack, SetlistSong } from '../types/upnext';
 
 /** Replace 100x100 thumbnail with 600x600 for higher-res artwork. */
 function upgradeArtUrl(url: string): string {
@@ -68,9 +85,171 @@ function ArrowButton({
   );
 }
 
+function SortableSongRow({
+  song,
+  idx,
+  isFirst,
+  isLast,
+  onMoveFirst,
+  onMoveUp,
+  onMoveDown,
+  onRemove,
+}: {
+  readonly song: SetlistSong;
+  readonly idx: number;
+  readonly isFirst: boolean;
+  readonly isLast: boolean;
+  readonly onMoveFirst: () => void;
+  readonly onMoveUp: () => void;
+  readonly onMoveDown: () => void;
+  readonly onRemove: () => void;
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: song.id });
+
+  const rowStyle: React.CSSProperties = {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 10,
+    background: '#1a1a1a',
+    borderRadius: 10,
+    padding: '10px 12px',
+    border: isDragging ? '1px solid #555' : '1px solid #2a2a2a',
+    transform: CSS.Transform.toString(transform),
+    transition,
+    boxShadow: isDragging ? '0 8px 24px rgba(0,0,0,0.6)' : undefined,
+    scale: isDragging ? '1.02' : undefined,
+    zIndex: isDragging ? 10 : undefined,
+    position: 'relative',
+  };
+
+  return (
+    <li ref={setNodeRef} style={rowStyle}>
+      {/* Drag handle */}
+      <span
+        {...attributes}
+        {...listeners}
+        style={{
+          cursor: 'grab',
+          color: '#444',
+          fontSize: 16,
+          lineHeight: 1,
+          flexShrink: 0,
+          display: 'flex',
+          alignItems: 'center',
+          padding: '2px 4px',
+          borderRadius: 4,
+          touchAction: 'none',
+        }}
+        aria-label="Drag to reorder"
+        onMouseEnter={(e) => (e.currentTarget.style.color = '#888')}
+        onMouseLeave={(e) => (e.currentTarget.style.color = '#444')}
+      >
+        ⠿
+      </span>
+
+      {/* Position label */}
+      <span
+        style={{
+          fontSize: 10,
+          color: '#555',
+          fontWeight: 600,
+          letterSpacing: '0.05em',
+          textTransform: 'uppercase',
+          minWidth: 22,
+          flexShrink: 0,
+        }}
+      >
+        {idx + 1}
+      </span>
+
+      {/* Artwork */}
+      {song.artUrl ? (
+        <img
+          src={song.artUrl}
+          alt=""
+          style={{ width: 40, height: 40, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
+        />
+      ) : (
+        <div style={{ width: 40, height: 40, borderRadius: 6, background: '#2a2a2a', flexShrink: 0 }} />
+      )}
+
+      {/* Title / Artist */}
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div
+          style={{
+            fontSize: 13,
+            fontWeight: 600,
+            color: '#fff',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {song.title}
+        </div>
+        <div
+          style={{
+            fontSize: 12,
+            color: '#888',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {song.artist}
+        </div>
+      </div>
+
+      {/* Controls */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+        <ArrowButton direction="first" disabled={isFirst} onClick={onMoveFirst} />
+        <ArrowButton direction="up" disabled={isFirst} onClick={onMoveUp} />
+        <ArrowButton direction="down" disabled={isLast} onClick={onMoveDown} />
+        <button
+          onClick={onRemove}
+          style={{
+            background: 'transparent',
+            border: '1px solid rgba(255,255,255,0.12)',
+            borderRadius: 5,
+            color: '#888',
+            fontSize: 14,
+            width: 26,
+            height: 26,
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            flexShrink: 0,
+          }}
+          onMouseEnter={(e) => (e.currentTarget.style.color = '#ef4444')}
+          onMouseLeave={(e) => (e.currentTarget.style.color = '#888')}
+          aria-label="Remove"
+        >
+          ×
+        </button>
+      </div>
+    </li>
+  );
+}
+
 export function UpNextControl() {
   const [query, setQuery] = useState('');
-  const { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst } = useSetlistSongs();
+  const { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs } = useSetlistSongs();
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+
+  function handleDragEnd(event: DragEndEvent) {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const oldIndex = songs.findIndex((s) => s.id === active.id);
+    const newIndex = songs.findIndex((s) => s.id === over.id);
+    const newOrder = arrayMove(songs, oldIndex, newIndex).map((s) => s.id);
+    reorderSongs(newOrder);
+  }
   const { results, isLoading, error } = useTrackSearch(query);
 
   const handleSelect = (track: ItunesTrack) => {
@@ -235,118 +414,25 @@ export function UpNextControl() {
           Your set list is empty — search above to add songs.
         </div>
       ) : (
-        <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {songs.map((song, idx) => {
-            const isFirst = idx === 0;
-            const isLast = idx === songs.length - 1;
-            const rowLabel = idx + 1;
-
-            return (
-              <li
-                key={song.id}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 10,
-                  background: '#1a1a1a',
-                  borderRadius: 10,
-                  padding: '10px 12px',
-                  border: '1px solid #2a2a2a',
-                }}
-              >
-                {/* Position label */}
-                <span
-                  style={{
-                    fontSize: 10,
-                    color: '#555',
-                    fontWeight: 600,
-                    letterSpacing: '0.05em',
-                    textTransform: 'uppercase',
-                    minWidth: 22,
-                    flexShrink: 0,
-                  }}
-                >
-                  {rowLabel}
-                </span>
-
-                {/* Artwork */}
-                {song.artUrl ? (
-                  <img
-                    src={song.artUrl}
-                    alt=""
-                    style={{ width: 40, height: 40, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
-                  />
-                ) : (
-                  <div
-                    style={{
-                      width: 40,
-                      height: 40,
-                      borderRadius: 6,
-                      background: '#2a2a2a',
-                      flexShrink: 0,
-                    }}
-                  />
-                )}
-
-                {/* Title / Artist */}
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div
-                    style={{
-                      fontSize: 13,
-                      fontWeight: 600,
-                      color: '#fff',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {song.title}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: 12,
-                      color: '#888',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {song.artist}
-                  </div>
-                </div>
-
-                {/* Controls */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-                  <ArrowButton direction="first" disabled={isFirst} onClick={() => moveSongFirst(song.id)} />
-                  <ArrowButton direction="up" disabled={isFirst} onClick={() => moveSongUp(song.id)} />
-                  <ArrowButton direction="down" disabled={isLast} onClick={() => moveSongDown(song.id)} />
-                  <button
-                    onClick={() => removeSong(song.id)}
-                    style={{
-                      background: 'transparent',
-                      border: '1px solid rgba(255,255,255,0.12)',
-                      borderRadius: 5,
-                      color: '#888',
-                      fontSize: 14,
-                      width: 26,
-                      height: 26,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0,
-                    }}
-                    onMouseEnter={(e) => (e.currentTarget.style.color = '#ef4444')}
-                    onMouseLeave={(e) => (e.currentTarget.style.color = '#888')}
-                    aria-label="Remove"
-                  >
-                    ×
-                  </button>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+        <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
+          <SortableContext items={songs.map((s) => s.id)} strategy={verticalListSortingStrategy}>
+            <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {songs.map((song, idx) => (
+                <SortableSongRow
+                  key={song.id}
+                  song={song}
+                  idx={idx}
+                  isFirst={idx === 0}
+                  isLast={idx === songs.length - 1}
+                  onMoveFirst={() => moveSongFirst(song.id)}
+                  onMoveUp={() => moveSongUp(song.id)}
+                  onMoveDown={() => moveSongDown(song.id)}
+                  onRemove={() => removeSong(song.id)}
+                />
+              ))}
+            </ul>
+          </SortableContext>
+        </DndContext>
       )}
     </div>
   );
