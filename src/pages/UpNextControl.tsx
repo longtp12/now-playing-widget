@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
+import { exportSetlist, importSetlist, mergeSongLists } from '../lib/setlistIO';
 import {
   DndContext,
   PointerSensor,
@@ -234,7 +235,35 @@ function SortableSongRow({
 
 export function UpNextControl() {
   const [query, setQuery] = useState('');
-  const { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs } = useSetlistSongs();
+  const { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs, replaceSongs } = useSetlistSongs();
+
+  // Import state
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [pendingImport, setPendingImport] = useState<{ songs: import('../types/upnext').SetlistSong[]; count: number } | null>(null);
+
+  async function handleImportFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    // Reset so the same file can be re-selected after an error
+    e.target.value = '';
+    if (!file) return;
+    setImportError(null);
+    try {
+      const imported = await importSetlist(file);
+      setPendingImport({ songs: imported, count: imported.length });
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : "This doesn't look like a valid set list file");
+    }
+  }
+
+  async function handleImportConfirm(mode: 'overwrite' | 'add') {
+    if (!pendingImport) return;
+    const next = mode === 'overwrite'
+      ? pendingImport.songs
+      : mergeSongLists(songs, pendingImport.songs);
+    setPendingImport(null);
+    await replaceSongs(next);
+  }
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -397,6 +426,120 @@ export function UpNextControl() {
             </li>
           ))}
         </ul>
+      )}
+
+      {/* Hidden file input for import */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".json"
+        style={{ display: 'none' }}
+        onChange={handleImportFileChange}
+      />
+
+      {/* Export / Import toolbar */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+        <button
+          onClick={() => exportSetlist(songs)}
+          style={{
+            background: 'transparent',
+            border: '1px solid rgba(255,255,255,0.15)',
+            borderRadius: 6,
+            color: '#aaa',
+            fontSize: 12,
+            padding: '5px 12px',
+            cursor: 'pointer',
+          }}
+          onMouseEnter={(e) => (e.currentTarget.style.color = '#fff')}
+          onMouseLeave={(e) => (e.currentTarget.style.color = '#aaa')}
+        >
+          ↓ Export
+        </button>
+        <button
+          onClick={() => { setImportError(null); fileInputRef.current?.click(); }}
+          style={{
+            background: 'transparent',
+            border: '1px solid rgba(255,255,255,0.15)',
+            borderRadius: 6,
+            color: '#aaa',
+            fontSize: 12,
+            padding: '5px 12px',
+            cursor: 'pointer',
+          }}
+          onMouseEnter={(e) => (e.currentTarget.style.color = '#fff')}
+          onMouseLeave={(e) => (e.currentTarget.style.color = '#aaa')}
+        >
+          ↑ Import
+        </button>
+      </div>
+
+      {/* Import error */}
+      {importError && (
+        <div style={{ fontSize: 12, color: '#ef4444', marginBottom: 10 }}>{importError}</div>
+      )}
+
+      {/* Import confirmation prompt */}
+      {pendingImport && (
+        <div
+          style={{
+            background: '#1a1a1a',
+            border: '1px solid #333',
+            borderRadius: 10,
+            padding: '14px 16px',
+            marginBottom: 14,
+            fontSize: 13,
+          }}
+        >
+          <div style={{ marginBottom: 12, color: '#ccc' }}>
+            Import <strong style={{ color: '#fff' }}>{pendingImport.count} song{pendingImport.count !== 1 ? 's' : ''}</strong> — what would you like to do?
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              onClick={() => handleImportConfirm('overwrite')}
+              style={{
+                background: '#ef4444',
+                border: 'none',
+                borderRadius: 6,
+                color: '#fff',
+                fontSize: 12,
+                padding: '6px 14px',
+                cursor: 'pointer',
+                fontWeight: 600,
+              }}
+            >
+              Overwrite current list
+            </button>
+            <button
+              onClick={() => handleImportConfirm('add')}
+              style={{
+                background: '#22c55e',
+                border: 'none',
+                borderRadius: 6,
+                color: '#fff',
+                fontSize: 12,
+                padding: '6px 14px',
+                cursor: 'pointer',
+                fontWeight: 600,
+              }}
+            >
+              Add to existing list
+            </button>
+            <button
+              onClick={() => setPendingImport(null)}
+              style={{
+                background: 'transparent',
+                border: '1px solid #444',
+                borderRadius: 6,
+                color: '#888',
+                fontSize: 12,
+                padding: '6px 14px',
+                cursor: 'pointer',
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Set list */}

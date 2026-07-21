@@ -13,6 +13,8 @@ export interface UseSetlistSongsResult {
   moveSongDown: (id: string) => Promise<void>;
   moveSongFirst: (id: string) => Promise<void>;
   reorderSongs: (newOrderedIds: string[]) => Promise<void>;
+  /** Replace the entire list (optimistic local update + Supabase sync). Used by import. */
+  replaceSongs: (next: SetlistSong[]) => Promise<void>;
 }
 
 /** UUID fallback for non-secure contexts (HTTP on mobile LAN, older Safari). */
@@ -123,5 +125,10 @@ export function useSetlistSongs(): UseSetlistSongsResult {
     await updateSongs(next);
   }, [songs, updateSongs]);
 
-  return { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs };
+  const replaceSongs = useCallback(async (next: SetlistSong[]) => {
+    setSongs(next);
+    await updateSongs(next);
+  }, [updateSongs]);
+
+  return { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs, replaceSongs };
 }
