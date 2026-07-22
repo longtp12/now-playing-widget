@@ -19,6 +19,11 @@ export interface UseSetlistSongsResult {
   toggleSecret: (id: string) => Promise<void>;
   /** Merge partial field updates into a single song (title, artist, artUrl, etc.). */
   updateSong: (id: string, updates: Partial<SetlistSong>) => Promise<void>;
+  /**
+   * Apply multiple youtubeVideoId resolutions atomically in one Supabase write.
+   * Avoids the stale-closure race that occurs when calling updateSong concurrently.
+   */
+  batchUpdateVideoIds: (resolved: { id: string; videoId: string }[]) => Promise<void>;
 }
 
 /** UUID fallback for non-secure contexts (HTTP on mobile LAN, older Safari). */
@@ -150,5 +155,20 @@ export function useSetlistSongs(): UseSetlistSongsResult {
     await updateSongs(next);
   }, [songs, updateSongs]);
 
-  return { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs, replaceSongs, toggleSecret, updateSong };
+  /**
+   * Applies multiple youtubeVideoId resolutions in a single atomic update.
+   * Use this instead of calling updateSong in a loop — concurrent updateSong calls
+   * all close over the same stale `songs` snapshot and will overwrite each other.
+   */
+  const batchUpdateVideoIds = useCallback(async (resolved: { id: string; videoId: string }[]) => {
+    if (resolved.length === 0) return;
+    const resolvedMap = new Map(resolved.map((r) => [r.id, r.videoId]));
+    const next = songs.map((s) =>
+      resolvedMap.has(s.id) ? { ...s, youtubeVideoId: resolvedMap.get(s.id) } : s
+    );
+    setSongs(next);
+    await updateSongs(next);
+  }, [songs, updateSongs]);
+
+  return { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs, replaceSongs, toggleSecret, updateSong, batchUpdateVideoIds };
 }

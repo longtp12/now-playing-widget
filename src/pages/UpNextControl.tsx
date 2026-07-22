@@ -19,6 +19,8 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import { useSetlistSongs } from '../hooks/useSetlistSongs';
 import { useTrackSearch } from '../hooks/useTrackSearch';
+import { useYoutubePlaylistLink } from '../hooks/useYoutubePlaylistLink';
+import { parseVideoId, isValidVideoId, buildPlaylistUrl } from '../lib/youtubeUtils';
 import type { ItunesTrack, SetlistSong } from '../types/upnext';
 
 /** Replace 100x100 thumbnail with 600x600 for higher-res artwork. */
@@ -149,6 +151,8 @@ function SortableSongRow({
   onStartEdit,
   onSaveEdit,
   onCancelEdit,
+  onUpdateVideoId,
+  onSkipVideo,
 }: {
   readonly song: SetlistSong;
   readonly idx: number;
@@ -163,6 +167,8 @@ function SortableSongRow({
   readonly onStartEdit: () => void;
   readonly onSaveEdit: (updates: Partial<SetlistSong>) => void;
   readonly onCancelEdit: () => void;
+  readonly onUpdateVideoId: (videoId: string | null) => void;
+  readonly onSkipVideo: () => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: song.id });
 
@@ -172,6 +178,13 @@ function SortableSongRow({
   const [editAlbum, setEditAlbum] = useState(song.album ?? '');
   const [editArtUrl, setEditArtUrl] = useState(song.artUrl ?? '');
   const [saveError, setSaveError] = useState<string | null>(null);
+
+  // Local state for YouTube video ID input — syncs from song when not actively editing
+  const [editVideoId, setEditVideoId] = useState<string>(song.youtubeVideoId ?? '');
+  useEffect(() => {
+    // Sync from the persisted value whenever it changes externally (auto-resolve, retry, etc.)
+    setEditVideoId(song.youtubeVideoId ?? '');
+  }, [song.youtubeVideoId]);
 
   useEffect(() => {
     if (isEditing) {
@@ -201,6 +214,21 @@ function SortableSongRow({
     position: 'relative',
     opacity: isSecret ? 0.6 : 1,
   };
+
+  // Pre-compute border color for the YouTube video ID input to avoid nested ternaries in JSX
+  const videoBorderColor =
+    song.youtubeVideoId !== undefined && isValidVideoId(editVideoId) ? '#333' : '#7f1d1d';
+
+  function handleVideoIdBlur() {
+    const parsed = parseVideoId(editVideoId);
+    if (parsed !== null) {
+      onUpdateVideoId(parsed);
+      setEditVideoId(parsed);
+    } else {
+      // Invalid / empty input — reset to the current persisted value to avoid confusion
+      setEditVideoId(song.youtubeVideoId ?? '');
+    }
+  }
 
   function handleSave() {
     const trimTitle = editTitle.trim();
@@ -379,6 +407,68 @@ function SortableSongRow({
           >
             {song.artist}
           </div>
+
+          {/* YouTube video ID controls */}
+          {song.youtubeVideoId === null ? (
+            // Explicitly skipped — show dimmed label + un-skip option
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 4 }}>
+              <span style={{ fontSize: 10, color: '#555', fontStyle: 'italic' }}>▶ skipped</span>
+              <button
+                onClick={onSkipVideo}
+                title="Un-skip (reset to needs attention)"
+                style={{
+                  background: 'transparent',
+                  border: '1px solid #333',
+                  borderRadius: 4,
+                  color: '#555',
+                  fontSize: 10,
+                  padding: '1px 6px',
+                  cursor: 'pointer',
+                }}
+              >
+                ↩ un-skip
+              </button>
+            </div>
+          ) : (
+            // undefined or string — show the editable input + skip + retry
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+              <input
+                value={editVideoId}
+                onChange={(e) => setEditVideoId(e.target.value)}
+                onBlur={handleVideoIdBlur}
+                placeholder="YouTube ID or URL"
+                title="Paste a YouTube video ID or URL (e.g. dQw4w9WgXcQ)"
+                style={{
+                  background: song.youtubeVideoId === undefined ? 'rgba(239,68,68,0.08)' : '#252525',
+                  border: `1px solid ${videoBorderColor}`,
+                  borderRadius: 4,
+                  color: song.youtubeVideoId === undefined ? '#fca5a5' : '#aaa',
+                  fontSize: 10,
+                  padding: '2px 5px',
+                  width: 110,
+                  boxSizing: 'border-box',
+                  outline: 'none',
+                  fontFamily: 'monospace',
+                }}
+              />
+              <button
+                onClick={onSkipVideo}
+                title="Skip — exclude this song from the playlist"
+                style={{
+                  background: 'transparent',
+                  border: '1px solid #333',
+                  borderRadius: 4,
+                  color: '#555',
+                  fontSize: 10,
+                  padding: '1px 6px',
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                }}
+              >
+                Skip
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -426,7 +516,7 @@ function SortableSongRow({
 
 export function UpNextControl() {
   const [query, setQuery] = useState('');
-  const { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs, replaceSongs, toggleSecret, updateSong } = useSetlistSongs();
+  const { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs, replaceSongs, toggleSecret, updateSong, batchUpdateVideoIds } = useSetlistSongs();
 
   // Track which row (by song id) is currently open for inline editing.
   // Only one row can be in edit mode at a time.
@@ -436,6 +526,52 @@ export function UpNextControl() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [pendingImport, setPendingImport] = useState<{ songs: import('../types/upnext').SetlistSong[]; count: number } | null>(null);
+
+  // YouTube "Practice on YouTube" feature
+  const { resolving, resolveProgress, generateLink } = useYoutubePlaylistLink(batchUpdateVideoIds);
+  const [generatedUrl, setGeneratedUrl] = useState<string | null>(null);
+
+  // Recompute the URL whenever any song's youtubeVideoId changes while a link is displayed.
+  // We key only on video IDs (not titles/artists) to avoid rebuilding on unrelated edits.
+  const videoIdKey = songs.map((s) => `${s.id}:${String(s.youtubeVideoId)}`).join(',');
+  useEffect(() => {
+    if (generatedUrl === null) return;
+    setGeneratedUrl(buildPlaylistUrl(songs));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [videoIdKey]); // intentionally omit `generatedUrl` and `songs` — only fire on ID changes
+  const [youtubeFailed, setYoutubeFailed] = useState<SetlistSong[]>([]);
+  const [youtubeError, setYoutubeError] = useState<string | null>(null);
+
+  async function handleGenerateLink() {
+    if (songs.length === 0) {
+      setYoutubeError('No songs in the set list.');
+      setYoutubeFailed([]);
+      return;
+    }
+    setYoutubeError(null);
+    setYoutubeFailed([]);
+    setGeneratedUrl(null);
+    try {
+      const { url, failed, tooMany } = await generateLink(songs);
+      setYoutubeFailed(failed);
+      if (tooMany) {
+        setYoutubeError('Playlist limited to 50 songs — only the first 50 are included.');
+      }
+      if (url) {
+        setGeneratedUrl(url);
+      } else {
+        setYoutubeError('All non-secret songs are either skipped or have no video ID yet.');
+      }
+    } catch {
+      setYoutubeError('Something went wrong. Please try again.');
+    }
+  }
+
+  function handleOpenYoutube() {
+    if (generatedUrl) {
+      window.open(generatedUrl, '_blank', 'noopener,noreferrer');
+    }
+  }
 
   async function handleImportFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -475,6 +611,19 @@ export function UpNextControl() {
     reorderSongs(newOrder);
   }
   const { results, isLoading, error } = useTrackSearch(query);
+
+  function practiceButtonBg(): string {
+    if (generatedUrl) return 'rgba(239,68,68,0.25)';
+    if (resolving) return 'rgba(239,68,68,0.1)';
+    return 'rgba(239,68,68,0.15)';
+  }
+
+  function practiceButtonLabel(): string {
+    if (!resolving && generatedUrl) return '▶ Practice on YouTube';
+    if (!resolving) return '🔗 Generate YouTube Link';
+    if (resolveProgress) return `Matching ${resolveProgress.done} of ${resolveProgress.total} songs…`;
+    return 'Matching…';
+  }
 
   const handleSelect = (track: ItunesTrack) => {
     addSong({
@@ -667,7 +816,115 @@ export function UpNextControl() {
         >
           ↑ Import
         </button>
+        <button
+          onClick={generatedUrl ? handleOpenYoutube : handleGenerateLink}
+          disabled={resolving || songs.length === 0}
+          title={generatedUrl
+            ? 'Open this temporary anonymous playlist in YouTube'
+            : 'Auto-match songs to YouTube videos, then build a playlist link'}
+          style={{
+            background: practiceButtonBg(),
+            border: '1px solid rgba(239,68,68,0.35)',
+            borderRadius: 6,
+            color: resolving || songs.length === 0 ? '#7f3333' : '#f87171',
+            fontSize: 12,
+            padding: '5px 12px',
+            cursor: resolving || songs.length === 0 ? 'default' : 'pointer',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {practiceButtonLabel()}
+        </button>
       </div>
+
+      {/* Generated URL preview */}
+      {generatedUrl && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+          <a
+            href={generatedUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{
+              fontSize: 11,
+              color: '#f87171',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+              flex: 1,
+              minWidth: 0,
+            }}
+          >
+            {generatedUrl}
+          </a>
+          <button
+            onClick={() => setGeneratedUrl(null)}
+            title="Clear link"
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: '#555',
+              fontSize: 14,
+              cursor: 'pointer',
+              flexShrink: 0,
+              padding: '0 2px',
+              lineHeight: 1,
+            }}
+          >
+            ×
+          </button>
+        </div>
+      )}
+
+      {/* YouTube error / truncation notice */}
+      {youtubeError && (
+        <div style={{ fontSize: 12, color: '#f87171', marginBottom: 8 }}>{youtubeError}</div>
+      )}
+
+      {/* YouTube unresolved songs warning */}
+      {youtubeFailed.length > 0 && (
+        <div
+          style={{
+            background: 'rgba(239,68,68,0.08)',
+            border: '1px solid rgba(239,68,68,0.25)',
+            borderRadius: 8,
+            padding: '10px 12px',
+            marginBottom: 12,
+            fontSize: 12,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+            <span style={{ color: '#f87171', fontWeight: 600 }}>
+              These songs aren't in the playlist yet:
+            </span>
+            <button
+              onClick={() => setYoutubeFailed([])}
+              title="Dismiss"
+              style={{
+                background: 'transparent',
+                border: 'none',
+                color: '#7f3333',
+                fontSize: 16,
+                lineHeight: 1,
+                cursor: 'pointer',
+                padding: '0 2px',
+                flexShrink: 0,
+              }}
+            >
+              ×
+            </button>
+          </div>
+          <ul style={{ margin: 0, padding: '0 0 0 16px', color: '#aaa', lineHeight: 1.7 }}>
+            {youtubeFailed.map((s) => (
+              <li key={s.id}>
+                {s.title} — {s.artist}
+              </li>
+            ))}
+          </ul>
+          <div style={{ color: '#666', marginTop: 6 }}>
+            Enter a YouTube ID or URL in each row, or click Skip to exclude them.
+          </div>
+        </div>
+      )}
 
       {/* Import error */}
       {importError && (
@@ -775,6 +1032,13 @@ export function UpNextControl() {
                     setEditingId(null);
                   }}
                   onCancelEdit={() => setEditingId(null)}
+                  onUpdateVideoId={(videoId) => updateSong(song.id, { youtubeVideoId: videoId })}
+                  onSkipVideo={() =>
+                    // null = skipped; un-skip resets to undefined (needs attention) via omitting the key
+                    song.youtubeVideoId === null
+                      ? updateSong(song.id, { youtubeVideoId: undefined })
+                      : updateSong(song.id, { youtubeVideoId: null })
+                  }
                 />
               ))}
             </ul>

@@ -42,6 +42,13 @@ export function exportSetlist(songs: SetlistSong[]): void {
   URL.revokeObjectURL(url);
 }
 
+/** Extracts a youtubeVideoId entry for spreading into a SetlistSong, if present. */
+function youtubeVideoIdField(raw: Record<string, unknown>): { youtubeVideoId?: string | null } {
+  if (typeof raw.youtubeVideoId === 'string') return { youtubeVideoId: raw.youtubeVideoId };
+  if (raw.youtubeVideoId === null) return { youtubeVideoId: null };
+  return {};
+}
+
 /**
  * Reads and validates a JSON file, returning a `SetlistSong[]`.
  * Generates a fresh `id` for any entry missing one; defaults `artUrl` to `null` if missing.
@@ -83,6 +90,9 @@ export async function importSetlist(file: File): Promise<SetlistSong[]> {
       artUrl: typeof raw.artUrl === 'string' ? raw.artUrl : null,
       // Older exports won't have isSecret — default to false so they aren't hidden
       isSecret: typeof raw.isSecret === 'boolean' ? raw.isSecret : false,
+      // Preserve resolved/skipped YouTube video IDs from exported files;
+      // undefined (missing) means "not yet attempted" which is the correct default for new songs
+      ...youtubeVideoIdField(raw),
     });
   }
   return songs;

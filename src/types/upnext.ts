@@ -18,6 +18,17 @@ export interface SetlistSong {
    * Defaults to false — older rows in Supabase that lack this field are treated as false.
    */
   isSecret: boolean;
+  /**
+   * Three-state YouTube video ID:
+   *   undefined  — never attempted / needs attention
+   *   string     — resolved (auto or manually entered)
+   *   null       — explicitly skipped by the user
+   *
+   * IMPORTANT: only the YouTube-specific actions (manual edit, Skip, Retry, or first-time
+   * auto-resolution) should ever change this field. All other mutations (reorder, toggle
+   * secret, edit title/artist/art) must leave it untouched.
+   */
+  youtubeVideoId?: string | null;
 }
 
 export interface ItunesTrack {
