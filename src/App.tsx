@@ -3,6 +3,7 @@ import './App.css';
 import { NowPlayingWidget } from './components/NowPlayingWidget';
 import { useLastFmNowPlaying } from './hooks/useLastFmNowPlaying';
 import { useSetlistSongs } from './hooks/useSetlistSongs';
+import { getVisibleSongs } from './lib/setlistIO';
 import { UpNextOverlay } from './pages/UpNextOverlay';
 import { UpNextControl } from './pages/UpNextControl';
 import type { NowPlayingTrack } from './hooks/useLastFmNowPlaying';
@@ -32,7 +33,9 @@ function NowPlayingDefaultView({ widgetStyle }: { widgetStyle: WidgetStyle }) {
 // Last.fm polling is NOT started — this component only subscribes to setlist_songs.
 function NowPlayingSetlistView({ widgetStyle }: { widgetStyle: WidgetStyle }) {
   const { songs } = useSetlistSongs();
-  const song = songs[0] ?? null;
+  // Filter out secret songs before indexing so hidden songs don't shift what's displayed
+  const visibleSongs = getVisibleSongs(songs);
+  const song = visibleSongs[0] ?? null;
 
   // Map SetlistSong → NowPlayingTrack so NowPlayingWidget stays unchanged
   const track: NowPlayingTrack | null = song

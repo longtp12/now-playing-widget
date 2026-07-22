@@ -1,5 +1,17 @@
 import type { SetlistSong } from '../types/upnext';
 
+/**
+ * Returns only the songs that are not marked as secret.
+ * Both overlay components use this before indexing so the filtering
+ * logic lives in exactly one place.
+ *
+ * Example: [SongA(secret), SongB, SongC] → [SongB, SongC]
+ * Now Playing then shows [0] = SongB, Up Next shows [1] = SongC.
+ */
+export function getVisibleSongs(songs: SetlistSong[]): SetlistSong[] {
+  return songs.filter((s) => !(s.isSecret ?? false));
+}
+
 /** UUID fallback for non-secure contexts (HTTP on mobile LAN, older Safari). */
 function generateId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -69,6 +81,8 @@ export async function importSetlist(file: File): Promise<SetlistSong[]> {
       artist: raw.artist as string,
       album: typeof raw.album === 'string' ? raw.album : '',
       artUrl: typeof raw.artUrl === 'string' ? raw.artUrl : null,
+      // Older exports won't have isSecret — default to false so they aren't hidden
+      isSecret: typeof raw.isSecret === 'boolean' ? raw.isSecret : false,
     });
   }
   return songs;

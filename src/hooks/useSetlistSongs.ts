@@ -15,6 +15,10 @@ export interface UseSetlistSongsResult {
   reorderSongs: (newOrderedIds: string[]) => Promise<void>;
   /** Replace the entire list (optimistic local update + Supabase sync). Used by import. */
   replaceSongs: (next: SetlistSong[]) => Promise<void>;
+  /** Flip the isSecret flag on a single song without changing its position. */
+  toggleSecret: (id: string) => Promise<void>;
+  /** Merge partial field updates into a single song (title, artist, artUrl, etc.). */
+  updateSong: (id: string, updates: Partial<SetlistSong>) => Promise<void>;
 }
 
 /** UUID fallback for non-secure contexts (HTTP on mobile LAN, older Safari). */
@@ -130,5 +134,21 @@ export function useSetlistSongs(): UseSetlistSongsResult {
     await updateSongs(next);
   }, [updateSongs]);
 
-  return { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs, replaceSongs };
+  const toggleSecret = useCallback(async (id: string) => {
+    const next = songs.map((s) =>
+      s.id === id ? { ...s, isSecret: !(s.isSecret ?? false) } : s
+    );
+    setSongs(next);
+    await updateSongs(next);
+  }, [songs, updateSongs]);
+
+  const updateSong = useCallback(async (id: string, updates: Partial<SetlistSong>) => {
+    const next = songs.map((s) =>
+      s.id === id ? { ...s, ...updates } : s
+    );
+    setSongs(next);
+    await updateSongs(next);
+  }, [songs, updateSongs]);
+
+  return { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs, replaceSongs, toggleSecret, updateSong };
 }

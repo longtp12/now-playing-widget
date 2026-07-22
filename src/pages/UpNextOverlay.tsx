@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { BlurredArtBackground } from '../components/BlurredArtBackground';
 import { MarqueeText } from '../components/TrackInfo';
 import { useSetlistSongs } from '../hooks/useSetlistSongs';
+import { getVisibleSongs } from '../lib/setlistIO';
 
 /**
  * Up Next overlay always sources from the set list (setlist_songs table).
@@ -32,9 +33,12 @@ export function UpNextOverlay() {
   const { songs } = useSetlistSongs();
 
   const params = new URLSearchParams(window.location.search);
-  // ?mode=setlist → Now Playing is showing songs[0], so Up Next shows songs[1]
+  // ?mode=setlist → Now Playing is showing visibleSongs[0], so Up Next shows visibleSongs[1]
+  // IMPORTANT: always index into the filtered list, not the raw songs array, so secret songs
+  // are skipped entirely and don't consume an index slot.
   const isSetlistMode = params.get('mode') === 'setlist';
-  const song = isSetlistMode ? (songs[1] ?? null) : (songs[0] ?? null);
+  const visibleSongs = getVisibleSongs(songs);
+  const song = isSetlistMode ? (visibleSongs[1] ?? null) : (visibleSongs[0] ?? null);
 
   const hasValidArt = Boolean(song?.artUrl);
   const isPopulated = Boolean(song?.title && song?.artist);

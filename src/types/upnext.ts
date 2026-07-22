@@ -11,6 +11,13 @@ export interface SetlistSong {
   artist: string;
   album: string;
   artUrl: string | null;
+  /**
+   * When true, this song is hidden from the Now Playing and Up Next overlays.
+   * Use this to keep a surprise/request song in the list for reordering without
+   * it accidentally showing up early on the overlay.
+   * Defaults to false — older rows in Supabase that lack this field are treated as false.
+   */
+  isSecret: boolean;
 }
 
 export interface ItunesTrack {

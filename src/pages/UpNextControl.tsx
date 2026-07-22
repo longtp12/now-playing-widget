@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { exportSetlist, importSetlist, mergeSongLists } from '../lib/setlistIO';
 import {
   DndContext,
@@ -86,42 +86,136 @@ function ArrowButton({
   );
 }
 
+/** Small icon button used for secret toggle and edit actions in each row. */
+function IconButton({
+  onClick,
+  title,
+  active,
+  children,
+}: {
+  onClick: () => void;
+  title: string;
+  active?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      title={title}
+      style={{
+        background: active ? 'rgba(234,179,8,0.15)' : 'transparent',
+        border: `1px solid ${active ? 'rgba(234,179,8,0.4)' : 'rgba(255,255,255,0.12)'}`,
+        borderRadius: 5,
+        color: active ? '#eab308' : '#888',
+        fontSize: 13,
+        width: 26,
+        height: 26,
+        cursor: 'pointer',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexShrink: 0,
+        lineHeight: 1,
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
+const editInputStyle: React.CSSProperties = {
+  background: '#252525',
+  border: '1px solid #444',
+  borderRadius: 5,
+  color: '#fff',
+  fontSize: 12,
+  padding: '4px 6px',
+  width: '100%',
+  boxSizing: 'border-box',
+  outline: 'none',
+};
+
 function SortableSongRow({
   song,
   idx,
   isFirst,
   isLast,
+  isEditing,
   onMoveFirst,
   onMoveUp,
   onMoveDown,
   onRemove,
+  onToggleSecret,
+  onStartEdit,
+  onSaveEdit,
+  onCancelEdit,
 }: {
   readonly song: SetlistSong;
   readonly idx: number;
   readonly isFirst: boolean;
   readonly isLast: boolean;
+  readonly isEditing: boolean;
   readonly onMoveFirst: () => void;
   readonly onMoveUp: () => void;
   readonly onMoveDown: () => void;
   readonly onRemove: () => void;
+  readonly onToggleSecret: () => void;
+  readonly onStartEdit: () => void;
+  readonly onSaveEdit: (updates: Partial<SetlistSong>) => void;
+  readonly onCancelEdit: () => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: song.id });
 
+  // Local edit field state — reset whenever edit mode opens
+  const [editTitle, setEditTitle] = useState(song.title);
+  const [editArtist, setEditArtist] = useState(song.artist);
+  const [editAlbum, setEditAlbum] = useState(song.album ?? '');
+  const [editArtUrl, setEditArtUrl] = useState(song.artUrl ?? '');
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isEditing) {
+      setEditTitle(song.title);
+      setEditArtist(song.artist);
+      setEditAlbum(song.album ?? '');
+      setEditArtUrl(song.artUrl ?? '');
+      setSaveError(null);
+    }
+  }, [isEditing, song.title, song.artist, song.album, song.artUrl]);
+
+  const isSecret = song.isSecret ?? false;
+
   const rowStyle: React.CSSProperties = {
     display: 'flex',
-    alignItems: 'center',
+    alignItems: isEditing ? 'flex-start' : 'center',
     gap: 10,
-    background: '#1a1a1a',
+    background: isSecret ? '#141414' : '#1a1a1a',
     borderRadius: 10,
     padding: '10px 12px',
-    border: isDragging ? '1px solid #555' : '1px solid #2a2a2a',
+    border: isDragging ? '1px solid #555' : isSecret ? '1px solid #1f1f1f' : '1px solid #2a2a2a',
     transform: CSS.Transform.toString(transform),
     transition,
     boxShadow: isDragging ? '0 8px 24px rgba(0,0,0,0.6)' : undefined,
     scale: isDragging ? '1.02' : undefined,
     zIndex: isDragging ? 10 : undefined,
     position: 'relative',
+    opacity: isSecret ? 0.6 : 1,
   };
+
+  function handleSave() {
+    const trimTitle = editTitle.trim();
+    const trimArtist = editArtist.trim();
+    if (!trimTitle || !trimArtist) {
+      setSaveError('Title and artist are required.');
+      return;
+    }
+    onSaveEdit({
+      title: trimTitle,
+      artist: trimArtist,
+      album: editAlbum.trim(),
+      artUrl: editArtUrl.trim() || null,
+    });
+  }
 
   return (
     <li ref={setNodeRef} style={rowStyle}>
@@ -140,6 +234,7 @@ function SortableSongRow({
           padding: '2px 4px',
           borderRadius: 4,
           touchAction: 'none',
+          alignSelf: 'center',
         }}
         aria-label="Drag to reorder"
         onMouseEnter={(e) => (e.currentTarget.style.color = '#888')}
@@ -158,84 +253,184 @@ function SortableSongRow({
           textTransform: 'uppercase',
           minWidth: 22,
           flexShrink: 0,
+          alignSelf: 'center',
         }}
       >
         {idx + 1}
       </span>
 
-      {/* Artwork */}
-      {song.artUrl ? (
-        <img
-          src={song.artUrl}
-          alt=""
-          style={{ width: 40, height: 40, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
-        />
+      {/* Artwork — live preview during editing */}
+      {isEditing ? (
+        (editArtUrl.trim() ? (
+          <img
+            src={editArtUrl.trim()}
+            alt=""
+            style={{ width: 40, height: 40, borderRadius: 6, objectFit: 'cover', flexShrink: 0, alignSelf: 'center' }}
+            onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
+          />
+        ) : (
+          <div style={{ width: 40, height: 40, borderRadius: 6, background: '#2a2a2a', flexShrink: 0, alignSelf: 'center' }} />
+        ))
       ) : (
-        <div style={{ width: 40, height: 40, borderRadius: 6, background: '#2a2a2a', flexShrink: 0 }} />
+        song.artUrl ? (
+          <img
+            src={song.artUrl}
+            alt=""
+            style={{ width: 40, height: 40, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
+          />
+        ) : (
+          <div style={{ width: 40, height: 40, borderRadius: 6, background: '#2a2a2a', flexShrink: 0 }} />
+        )
       )}
 
-      {/* Title / Artist */}
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div
-          style={{
-            fontSize: 13,
-            fontWeight: 600,
-            color: '#fff',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {song.title}
+      {/* Title / Artist — static display or inline edit fields */}
+      {isEditing ? (
+        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
+          <input
+            value={editTitle}
+            onChange={(e) => setEditTitle(e.target.value)}
+            placeholder="Title"
+            style={editInputStyle}
+            aria-label="Song title"
+          />
+          <input
+            value={editArtist}
+            onChange={(e) => setEditArtist(e.target.value)}
+            placeholder="Artist"
+            style={editInputStyle}
+            aria-label="Artist"
+          />
+          <input
+            value={editAlbum}
+            onChange={(e) => setEditAlbum(e.target.value)}
+            placeholder="Album (optional)"
+            style={editInputStyle}
+            aria-label="Album"
+          />
+          <input
+            value={editArtUrl}
+            onChange={(e) => setEditArtUrl(e.target.value)}
+            placeholder="Art URL (optional)"
+            style={editInputStyle}
+            aria-label="Art URL"
+          />
+          {saveError && (
+            <span style={{ fontSize: 11, color: '#ef4444' }}>{saveError}</span>
+          )}
+          <div style={{ display: 'flex', gap: 6, marginTop: 2 }}>
+            <button
+              onClick={handleSave}
+              style={{
+                background: '#2563eb',
+                border: 'none',
+                borderRadius: 5,
+                color: '#fff',
+                fontSize: 12,
+                padding: '4px 12px',
+                cursor: 'pointer',
+                fontWeight: 600,
+              }}
+            >
+              Save
+            </button>
+            <button
+              onClick={onCancelEdit}
+              style={{
+                background: 'transparent',
+                border: '1px solid #444',
+                borderRadius: 5,
+                color: '#888',
+                fontSize: 12,
+                padding: '4px 12px',
+                cursor: 'pointer',
+              }}
+            >
+              Cancel
+            </button>
+          </div>
         </div>
-        <div
-          style={{
-            fontSize: 12,
-            color: '#888',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {song.artist}
+      ) : (
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+            <div
+              style={{
+                fontSize: 13,
+                fontWeight: 600,
+                color: '#fff',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {song.title}
+            </div>
+            {isSecret && (
+              <span style={{ fontSize: 10, color: '#eab308', fontWeight: 600, flexShrink: 0 }}>🔒 Secret</span>
+            )}
+          </div>
+          <div
+            style={{
+              fontSize: 12,
+              color: '#888',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {song.artist}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Controls */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-        <ArrowButton direction="first" disabled={isFirst} onClick={onMoveFirst} />
-        <ArrowButton direction="up" disabled={isFirst} onClick={onMoveUp} />
-        <ArrowButton direction="down" disabled={isLast} onClick={onMoveDown} />
-        <button
-          onClick={onRemove}
-          style={{
-            background: 'transparent',
-            border: '1px solid rgba(255,255,255,0.12)',
-            borderRadius: 5,
-            color: '#888',
-            fontSize: 14,
-            width: 26,
-            height: 26,
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            flexShrink: 0,
-          }}
-          onMouseEnter={(e) => (e.currentTarget.style.color = '#ef4444')}
-          onMouseLeave={(e) => (e.currentTarget.style.color = '#888')}
-          aria-label="Remove"
-        >
-          ×
-        </button>
-      </div>
+      {!isEditing && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+          {/* Secret toggle */}
+          <IconButton onClick={onToggleSecret} title={isSecret ? 'Unhide from overlay' : 'Hide from overlay (secret)'} active={isSecret}>
+            {isSecret ? '🔒' : '👁'}
+          </IconButton>
+          {/* Edit */}
+          <IconButton onClick={onStartEdit} title="Edit song info">
+            ✏️
+          </IconButton>
+          <ArrowButton direction="first" disabled={isFirst} onClick={onMoveFirst} />
+          <ArrowButton direction="up" disabled={isFirst} onClick={onMoveUp} />
+          <ArrowButton direction="down" disabled={isLast} onClick={onMoveDown} />
+          <button
+            onClick={onRemove}
+            style={{
+              background: 'transparent',
+              border: '1px solid rgba(255,255,255,0.12)',
+              borderRadius: 5,
+              color: '#888',
+              fontSize: 14,
+              width: 26,
+              height: 26,
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+            }}
+            onMouseEnter={(e) => (e.currentTarget.style.color = '#ef4444')}
+            onMouseLeave={(e) => (e.currentTarget.style.color = '#888')}
+            aria-label="Remove"
+          >
+            ×
+          </button>
+        </div>
+      )}
     </li>
   );
 }
 
 export function UpNextControl() {
   const [query, setQuery] = useState('');
-  const { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs, replaceSongs } = useSetlistSongs();
+  const { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs, replaceSongs, toggleSecret, updateSong } = useSetlistSongs();
+
+  // Track which row (by song id) is currently open for inline editing.
+  // Only one row can be in edit mode at a time.
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   // Import state
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -287,6 +482,7 @@ export function UpNextControl() {
       artist: track.artistName,
       album: track.collectionName ?? '',
       artUrl: upgradeArtUrl(track.artworkUrl100),
+      isSecret: false,
     });
     setQuery('');
   };
@@ -567,10 +763,18 @@ export function UpNextControl() {
                   idx={idx}
                   isFirst={idx === 0}
                   isLast={idx === songs.length - 1}
+                  isEditing={editingId === song.id}
                   onMoveFirst={() => moveSongFirst(song.id)}
                   onMoveUp={() => moveSongUp(song.id)}
                   onMoveDown={() => moveSongDown(song.id)}
                   onRemove={() => removeSong(song.id)}
+                  onToggleSecret={() => toggleSecret(song.id)}
+                  onStartEdit={() => setEditingId(song.id)}
+                  onSaveEdit={(updates) => {
+                    updateSong(song.id, updates);
+                    setEditingId(null);
+                  }}
+                  onCancelEdit={() => setEditingId(null)}
                 />
               ))}
             </ul>
