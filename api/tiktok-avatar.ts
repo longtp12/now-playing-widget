@@ -1,4 +1,3 @@
-import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { fetchTiktokAvatar } from '../src/server/fetchTiktokAvatar';
 
 /**
@@ -7,7 +6,13 @@ import { fetchTiktokAvatar } from '../src/server/fetchTiktokAvatar';
  *
  * Usage: GET /api/tiktok-avatar?handle=somehandle
  */
-export default async function handler(req: VercelRequest, res: VercelResponse) {
+export default async function handler(
+  req: { query: Record<string, string | string[] | undefined> },
+  res: {
+    status(code: number): typeof res;
+    json(data: unknown): void;
+  },
+) {
   const handle = String(req.query.handle || '').trim();
   const result = await fetchTiktokAvatar(handle);
   if ('error' in result) {
