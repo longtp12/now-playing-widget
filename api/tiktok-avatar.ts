@@ -1,4 +1,4 @@
-import { fetchTiktokAvatar } from '../src/server/fetchTiktokAvatar';
+import { fetchTiktokAvatar } from '../src/server/fetchTiktokAvatar.js';
 
 /**
  * Thin Vercel serverless wrapper around the shared fetchTiktokAvatar core.
