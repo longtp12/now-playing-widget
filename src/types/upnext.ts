@@ -4,6 +4,15 @@ export interface UpNextState {
   artUrl: string | null;
 }
 
+export interface GuestSpotlightState {
+  /** Creator's display name. */
+  displayName: string | null;
+  /** TikTok handle stored WITHOUT the leading "@" — add it back only when displaying. */
+  handle: string | null;
+  /** Avatar image URL. May be a signed/expiring URL from TikTok's OG tags. */
+  avatarUrl: string | null;
+}
+
 export interface SetlistSong {
   /** Stable UUID assigned at add-time. */
   id: string;

@@ -30,3 +30,24 @@ create policy "public write" on setlist_songs for update using (true);
 
 -- Enable realtime so overlays receive live pushes when the control panel writes
 alter publication supabase_realtime add table setlist_songs;
+
+-- ============================================================
+-- Guest Spotlight — single-row state for the TikTok creator card
+-- ============================================================
+
+create table guest_spotlight_state (
+  id int primary key default 1,
+  display_name text,
+  handle text,
+  avatar_url text,
+  updated_at timestamptz default now(),
+  constraint single_row check (id = 1)
+);
+
+insert into guest_spotlight_state (id) values (1);
+
+alter table guest_spotlight_state enable row level security;
+create policy "public read"  on guest_spotlight_state for select using (true);
+create policy "public write" on guest_spotlight_state for update using (true);
+
+alter publication supabase_realtime add table guest_spotlight_state;

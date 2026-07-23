@@ -6,6 +6,8 @@ import { useSetlistSongs } from './hooks/useSetlistSongs';
 import { getVisibleSongs } from './lib/setlistIO';
 import { UpNextOverlay } from './pages/UpNextOverlay';
 import { UpNextControl } from './pages/UpNextControl';
+import { GuestSpotlightOverlay } from './pages/GuestSpotlightOverlay';
+import { GuestSpotlightControl } from './pages/GuestSpotlightControl';
 import type { NowPlayingTrack } from './hooks/useLastFmNowPlaying';
 
 /** Visual-variant param: ?style=default|compact|overlay */
@@ -87,6 +89,8 @@ function App() {
       <Route path="/" element={<NowPlayingPage />} />
       <Route path="/up-next" element={<UpNextOverlay />} />
       <Route path="/up-next/control" element={<UpNextControl />} />
+      <Route path="/guest-spotlight" element={<GuestSpotlightOverlay />} />
+      <Route path="/guest-spotlight/control" element={<GuestSpotlightControl />} />
     </Routes>
   );
 }

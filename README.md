@@ -207,4 +207,46 @@ The deployed `/up-next` overlay needs these to reach Supabase.
 
 Bookmark `https://your-site.netlify.app/up-next/control` privately (never add it to OBS). Search for tracks, add them to the list, reorder with ↑/↓ arrows, and remove with ×.
 
+---
+
+## Guest Spotlight Feature
+
+Shows a TikTok creator card in OBS — styled to match the Up Next widget with a circular avatar, the creator's display name, and their @handle.
+
+### Routes
+
+| Route | Purpose |
+|---|---|
+| `/guest-spotlight` | **OBS Browser Source** — overlay card, transparent background |
+| `/guest-spotlight/control` | **Private control panel** — enter/update the creator's info |
+
+### 1. Run the schema migration
+
+Open your Supabase project's **SQL Editor** and run the `guest_spotlight_state` section at the bottom of `supabase/schema.sql` (or re-run the entire file — it's idempotent if the table doesn't exist yet).
+
+### 2. Add the overlay as an OBS Browser Source
+
+1. In OBS, **Sources → + → Browser**.
+2. URL: `https://your-site.vercel.app/guest-spotlight`
+3. Recommended dimensions: **300 × 100** px.
+4. The card hides itself entirely when no guest is set — safe to keep on screen at all times.
+
+### 3. Use the control panel
+
+Bookmark `https://your-site.vercel.app/guest-spotlight/control` privately.
+
+**Workflow:**
+1. Type the creator's @handle in the Handle field (with or without the `@` — it will be stripped).
+2. Click **Fetch User** — this fires two parallel best-effort lookups:
+   - **Display name** via TikTok oEmbed (falls back to the handle if oEmbed doesn't resolve it).
+   - **Avatar URL** via a serverless scraper that reads TikTok's `og:image` tag.
+3. Review the auto-populated Display Name, Handle, and Avatar URL fields. All three are editable — correct anything that came back wrong or empty.
+4. Click **Save** to push the data live to the overlay.
+5. Click **Clear** to hide the overlay card.
+
+> **Note:** Both the oEmbed name lookup and the avatar scraper are unofficial/best-effort. TikTok can change their markup or rate-limit requests at any time. If auto-fetch fails or returns wrong data, simply edit the fields manually and Save. Fetched avatar URLs are also signed/expiring CDN links — re-running Fetch User before each stream is the practical workaround.
+
+### Local development
+
+The avatar scraper runs as a Vite dev-server middleware, so plain `npm run dev` is fully sufficient — no Vercel CLI required. The frontend always calls the same relative path (`/api/tiktok-avatar?handle=…`) in both dev and production.
 
