@@ -7,6 +7,7 @@ type ConnectionStatus = 'connecting' | 'subscribed' | 'error';
 interface UseCountdownStoreResult {
   countdown: CountdownState;
   connectionStatus: ConnectionStatus;
+  loaded: boolean;
   setCountdown: (updates: Partial<CountdownState>) => Promise<void>;
   clearCountdown: () => Promise<void>;
 }
@@ -23,6 +24,7 @@ const DEFAULT_STATE: CountdownState = {
 export function useCountdownStore(): UseCountdownStoreResult {
   const [localState, setLocalState] = useState<CountdownState>(DEFAULT_STATE);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('connecting');
+  const [loaded, setLoaded] = useState(false);
 
   // Fetch current row on mount
   useEffect(() => {
@@ -37,6 +39,7 @@ export function useCountdownStore(): UseCountdownStoreResult {
         if (cancelled) return;
         if (error) {
           console.error('[useCountdownStore] initial fetch failed:', error);
+          setLoaded(true);
           return;
         }
         if (data) {
@@ -49,8 +52,10 @@ export function useCountdownStore(): UseCountdownStoreResult {
             manualRows: data.manual_rows,
           });
         }
+        setLoaded(true);
       } catch (err) {
         console.error('[useCountdownStore] unexpected error during fetch:', err);
+        if (!cancelled) setLoaded(true);
       }
     })();
     return () => { cancelled = true; };
@@ -130,5 +135,5 @@ export function useCountdownStore(): UseCountdownStoreResult {
     }
   }, []);
 
-  return { countdown: localState, connectionStatus, setCountdown, clearCountdown };
+  return { countdown: localState, connectionStatus, loaded, setCountdown, clearCountdown };
 }

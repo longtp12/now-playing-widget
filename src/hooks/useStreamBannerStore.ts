@@ -7,6 +7,7 @@ type ConnectionStatus = 'connecting' | 'subscribed' | 'error';
 interface UseStreamBannerStoreResult {
   banner: StreamBannerState;
   connectionStatus: ConnectionStatus;
+  loaded: boolean;
   setBanner: (updates: Partial<StreamBannerState>) => Promise<void>;
   clearBanner: () => Promise<void>;
 }
@@ -22,6 +23,7 @@ const DEFAULT_STATE: StreamBannerState = {
 export function useStreamBannerStore(): UseStreamBannerStoreResult {
   const [localState, setLocalState] = useState<StreamBannerState>(DEFAULT_STATE);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('connecting');
+  const [loaded, setLoaded] = useState(false);
 
   // Fetch current row on mount
   useEffect(() => {
@@ -36,6 +38,7 @@ export function useStreamBannerStore(): UseStreamBannerStoreResult {
         if (cancelled) return;
         if (error) {
           console.error('[useStreamBannerStore] initial fetch failed:', error);
+          setLoaded(true);
           return;
         }
         if (data) {
@@ -47,8 +50,10 @@ export function useStreamBannerStore(): UseStreamBannerStoreResult {
             manualRows: data.manual_rows,
           });
         }
+        setLoaded(true);
       } catch (err) {
         console.error('[useStreamBannerStore] unexpected error during fetch:', err);
+        if (!cancelled) setLoaded(true);
       }
     })();
     return () => { cancelled = true; };
@@ -120,5 +125,5 @@ export function useStreamBannerStore(): UseStreamBannerStoreResult {
     }
   }, []);
 
-  return { banner: localState, connectionStatus, setBanner, clearBanner };
+  return { banner: localState, connectionStatus, loaded, setBanner, clearBanner };
 }

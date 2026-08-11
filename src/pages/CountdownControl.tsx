@@ -204,7 +204,7 @@ const fieldWrap: React.CSSProperties = { marginBottom: 14 };
 // ── Control panel ─────────────────────────────────────────────────────────────
 
 export function CountdownControl() {
-  const { countdown, connectionStatus, setCountdown, clearCountdown } = useCountdownStore();
+  const { countdown, connectionStatus, loaded, setCountdown, clearCountdown } = useCountdownStore();
 
   const [titleInput, setTitleInput] = useState('');
   const [targetDate, setTargetDate] = useState<Date | null>(null);
@@ -213,10 +213,12 @@ export function CountdownControl() {
   const [manualWidthInput, setManualWidthInput] = useState(300);
   const [manualRowsInput, setManualRowsInput] = useState(2);
 
-  // Load current row into form fields once the hook has hydrated.
+  // Load current row into form fields once the store has actually finished
+  // fetching — gating on `loaded` (not a local one-shot flag) so this waits
+  // for the real data instead of firing on the initial default state.
   const [hydrated, setHydrated] = useState(false);
   React.useEffect(() => {
-    if (!hydrated) {
+    if (loaded && !hydrated) {
       setTitleInput(countdown.title);
       setTargetDate(countdown.targetTime ? new Date(countdown.targetTime) : null);
       setBackgroundUrlInput(countdown.backgroundUrl ?? '');
@@ -225,7 +227,7 @@ export function CountdownControl() {
       setManualRowsInput(countdown.manualRows ?? 2);
       setHydrated(true);
     }
-  }, [countdown, hydrated]);
+  }, [countdown, loaded, hydrated]);
 
   async function handleSave() {
     await setCountdown({

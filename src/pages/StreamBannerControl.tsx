@@ -64,7 +64,7 @@ const fieldWrap: React.CSSProperties = { marginBottom: 14 };
 // ── Control panel ─────────────────────────────────────────────────────────────
 
 export function StreamBannerControl() {
-  const { banner, connectionStatus, setBanner, clearBanner } = useStreamBannerStore();
+  const { banner, connectionStatus, loaded, setBanner, clearBanner } = useStreamBannerStore();
 
   const [streamNameInput, setStreamNameInput] = useState('');
   const [backgroundUrlInput, setBackgroundUrlInput] = useState('');
@@ -72,10 +72,12 @@ export function StreamBannerControl() {
   const [manualWidthInput, setManualWidthInput] = useState(300);
   const [manualRowsInput, setManualRowsInput] = useState(2);
 
-  // Load current row into form fields once the hook has hydrated.
+  // Load current row into form fields once the store has actually finished
+  // fetching — gating on `loaded` (not a local one-shot flag) so this waits
+  // for the real data instead of firing on the initial default state.
   const [hydrated, setHydrated] = useState(false);
   React.useEffect(() => {
-    if (!hydrated) {
+    if (loaded && !hydrated) {
       setStreamNameInput(banner.streamName ?? '');
       setBackgroundUrlInput(banner.backgroundUrl ?? '');
       setWidthModeInput(banner.widthMode);
@@ -83,7 +85,7 @@ export function StreamBannerControl() {
       setManualRowsInput(banner.manualRows ?? 2);
       setHydrated(true);
     }
-  }, [banner, hydrated]);
+  }, [banner, loaded, hydrated]);
 
   async function handleSave() {
     await setBanner({
