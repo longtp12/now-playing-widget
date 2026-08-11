@@ -8,6 +8,10 @@ import { UpNextOverlay } from './pages/UpNextOverlay';
 import { UpNextControl } from './pages/UpNextControl';
 import { GuestSpotlightOverlay } from './pages/GuestSpotlightOverlay';
 import { GuestSpotlightControl } from './pages/GuestSpotlightControl';
+import { CountdownOverlay } from './pages/CountdownOverlay';
+import { CountdownControl } from './pages/CountdownControl';
+import { StreamBannerOverlay } from './pages/StreamBannerOverlay';
+import { StreamBannerControl } from './pages/StreamBannerControl';
 import type { NowPlayingTrack } from './hooks/useLastFmNowPlaying';
 
 /** Visual-variant param: ?style=default|compact|overlay */
@@ -91,6 +95,10 @@ function App() {
       <Route path="/up-next/control" element={<UpNextControl />} />
       <Route path="/guest-spotlight" element={<GuestSpotlightOverlay />} />
       <Route path="/guest-spotlight/control" element={<GuestSpotlightControl />} />
+      <Route path="/countdown" element={<CountdownOverlay />} />
+      <Route path="/countdown/control" element={<CountdownControl />} />
+      <Route path="/stream-banner" element={<StreamBannerOverlay />} />
+      <Route path="/stream-banner/control" element={<StreamBannerControl />} />
     </Routes>
   );
 }

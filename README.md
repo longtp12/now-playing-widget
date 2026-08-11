@@ -125,20 +125,30 @@ src/
   types/
     lastfm.ts                  # Typed Last.fm API response interfaces
     upnext.ts                  # UpNextState, SetlistSong, ItunesTrack types
+    countdown.ts               # CountdownState type
+    streamBanner.ts            # StreamBannerState type
   hooks/
     useLastFmNowPlaying.ts     # Polling, visibility handling, now-playing detection
     useSetlistSongs.ts         # Supabase realtime set list (add/remove/reorder)
     useDominantColor.ts        # Canvas-based dominant color extraction
     useMarqueeOverflow.ts      # Detects text overflow for conditional marquee
     useTrackSearch.ts          # iTunes search with debounce + artist-boost ranking
+    useCountdownStore.ts       # Supabase realtime countdown state
+    useStreamBannerStore.ts    # Supabase realtime stream banner state
   components/
     AlbumArt.tsx               # Vinyl disc, rotation, ripple, ambient blobs
     TrackInfo.tsx              # Title/artist crossfade + marquee
     PlaybackStatusIndicator.tsx # Animated bars / paused / offline icons
     NowPlayingWidget.tsx       # Glassmorphism card, composes all subcomponents
+    BlurredArtBackground.tsx   # Blurred/scaled art fill, shared by all card widgets
+    NoThumbnailCard.tsx        # Card shell for widgets with no thumbnail (Countdown, Stream Banner)
   pages/
     UpNextOverlay.tsx          # OBS overlay — reads set list, respects ?mode=setlist
     UpNextControl.tsx          # Set list builder control panel
+    CountdownOverlay.tsx       # OBS overlay — ticking countdown card
+    CountdownControl.tsx       # Countdown control panel
+    StreamBannerOverlay.tsx    # OBS overlay — persistent LIVE banner
+    StreamBannerControl.tsx    # Stream banner control panel
   App.tsx                      # Routes; NowPlayingPage splits on ?mode=setlist
 ```
 
@@ -249,4 +259,79 @@ Bookmark `https://your-site.vercel.app/guest-spotlight/control` privately.
 ### Local development
 
 The avatar scraper runs as a Vite dev-server middleware, so plain `npm run dev` is fully sufficient — no Vercel CLI required. The frontend always calls the same relative path (`/api/tiktok-avatar?handle=…`) in both dev and production.
+
+---
+
+## Countdown Feature
+
+A pre-show countdown card — styled like the other overlay widgets (blurred background, glass card) but without a thumbnail, since there's no image to show. Ticks down to a target time and freezes at `00:00:00` once it hits zero.
+
+### Routes
+
+| Route | Purpose |
+|---|---|
+| `/countdown` | **OBS Browser Source** — overlay card, transparent background |
+| `/countdown/control` | **Private control panel** — set the title, target time, and background |
+
+### 1. Run the schema migration
+
+Open your Supabase project's **SQL Editor** and run the `countdown_state` section of `supabase/schema.sql` (or re-run the entire file — it's idempotent if the table doesn't exist yet).
+
+### 2. Add the overlay as an OBS Browser Source
+
+1. In OBS, **Sources → + → Browser**.
+2. URL: `https://your-site.vercel.app/countdown`
+3. Recommended dimensions: **300 × 100** px.
+4. The card always renders (title defaults to "Pre-Show") — safe to keep on screen at all times.
+
+### 3. Use the control panel
+
+Bookmark `https://your-site.vercel.app/countdown/control` privately.
+
+1. Set the **Title** (defaults to "Pre-Show" if left blank).
+2. Pick a **Target Time** — the local date/time the countdown should hit zero. Leave it empty to show a "Time TBD" placeholder instead of a timer.
+3. Optionally paste a **Background Image URL** — a live thumbnail preview appears below the field.
+4. Pick a **Width Mode**:
+   - **Auto** — the card shrinks to fit the wider of the title or timer, capped at 300px. A title longer than the cap scrolls as a single-line marquee.
+   - **Fixed 300px** — always 300px wide, matching Up Next / Guest Spotlight. Long titles also marquee.
+   - **Manual** — set an exact **Width (px)** and **Title Max Rows**; the title wraps across up to that many lines instead of marqueeing, truncating with an ellipsis beyond that. The timer always stays on a single line.
+5. Click **Save** to push changes live to the overlay.
+6. Click **Reset to defaults** to clear everything back to title "Pre-Show", no target time, no background, and Auto width mode.
+
+---
+
+## Stream Banner Feature
+
+A small "LIVE" banner with a pulsing red dot, meant to sit persistently in a corner of the stream. Shows a custom stream name instead of "LIVE" when one is set.
+
+### Routes
+
+| Route | Purpose |
+|---|---|
+| `/stream-banner` | **OBS Browser Source** — overlay banner, transparent background |
+| `/stream-banner/control` | **Private control panel** — set the stream name and background |
+
+### 1. Run the schema migration
+
+Open your Supabase project's **SQL Editor** and run the `stream_banner_state` section of `supabase/schema.sql` (or re-run the entire file — it's idempotent if the table doesn't exist yet).
+
+### 2. Add the overlay as an OBS Browser Source
+
+1. In OBS, **Sources → + → Browser**.
+2. URL: `https://your-site.vercel.app/stream-banner`
+3. Recommended dimensions: **300 × 100** px.
+4. Unlike Up Next / Guest Spotlight / Countdown, this overlay never hides itself — it always shows either "LIVE" or your custom stream name, so it's meant to stay visible for the whole stream.
+
+### 3. Use the control panel
+
+Bookmark `https://your-site.vercel.app/stream-banner/control` privately.
+
+1. Type a **Stream Name** to replace the default "LIVE" text (e.g. "Guitar Covers Night"). Leave it empty to show "LIVE".
+2. Optionally paste a **Background Image URL** — a live thumbnail preview appears below the field.
+3. Pick a **Width Mode**:
+   - **Auto** — the card shrinks to fit the text, capped at 300px. Text longer than the cap scrolls as a single-line marquee.
+   - **Fixed 300px** — always 300px wide, matching Up Next / Guest Spotlight. Long text also marquees.
+   - **Manual** — set an exact **Width (px)** and **Max Rows**; text wraps across up to that many lines instead of marqueeing, truncating with an ellipsis beyond that.
+4. Click **Save** to push changes live to the overlay.
+5. Click **Clear stream name** to revert to "LIVE" — this only clears the name field; the background image and width settings are left untouched.
 

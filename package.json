@@ -16,6 +16,7 @@
     "@supabase/supabase-js": "^2.109.0",
     "framer-motion": "^12.42.2",
     "react": "^19.2.7",
+    "react-datepicker": "^9.1.0",
     "react-dom": "^19.2.7",
     "react-router-dom": "^7.18.1"
   },

@@ -51,3 +51,50 @@ create policy "public read"  on guest_spotlight_state for select using (true);
 create policy "public write" on guest_spotlight_state for update using (true);
 
 alter publication supabase_realtime add table guest_spotlight_state;
+
+-- ============================================================
+-- Countdown — single-row state for the pre-show countdown card
+-- ============================================================
+
+create table countdown_state (
+  id int primary key default 1,
+  title text default 'Pre-Show',
+  target_time timestamptz,
+  background_url text,
+  -- 'auto' | 'fixed' | 'manual' — see CountdownWidthMode in src/types/countdown.ts
+  width_mode text default 'auto',
+  manual_width int,
+  manual_rows int,
+  constraint single_row check (id = 1)
+);
+
+insert into countdown_state (id) values (1);
+
+alter table countdown_state enable row level security;
+create policy "public read" on countdown_state for select using (true);
+create policy "public write" on countdown_state for update using (true);
+
+alter publication supabase_realtime add table countdown_state;
+
+-- ============================================================
+-- Stream Banner — single-row state for the persistent LIVE banner
+-- ============================================================
+
+create table stream_banner_state (
+  id int primary key default 1,
+  stream_name text,
+  background_url text,
+  -- 'auto' | 'fixed' | 'manual' — see StreamBannerWidthMode in src/types/streamBanner.ts
+  width_mode text default 'auto',
+  manual_width int,
+  manual_rows int,
+  constraint single_row check (id = 1)
+);
+
+insert into stream_banner_state (id) values (1);
+
+alter table stream_banner_state enable row level security;
+create policy "public read" on stream_banner_state for select using (true);
+create policy "public write" on stream_banner_state for update using (true);
+
+alter publication supabase_realtime add table stream_banner_state;
