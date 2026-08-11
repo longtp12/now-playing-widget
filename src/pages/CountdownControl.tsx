@@ -260,6 +260,7 @@ export function CountdownControl() {
         fontFamily: 'system-ui, -apple-system, sans-serif',
       }}
     >
+      <style>{`html, body { width: 100%; height: 100%; }`}</style>
       <style>{datePickerTheme}</style>
 
       {/* Header */}

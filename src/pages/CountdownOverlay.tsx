@@ -61,13 +61,10 @@ export function CountdownOverlay() {
 
   return (
     <>
-      <style>{`html, body { background: transparent !important; margin: 0; }`}</style>
+      <style>{`html, body { background: transparent !important; margin: 0; width: fit-content; height: fit-content; }`}</style>
       <div
         style={{
-          minHeight: '100vh',
-          display: 'flex',
-          alignItems: 'flex-start',
-          justifyContent: 'flex-start',
+          display: 'inline-flex',
           padding: 0,
           background: 'transparent',
         }}

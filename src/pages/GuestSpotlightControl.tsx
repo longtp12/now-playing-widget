@@ -173,6 +173,7 @@ export function GuestSpotlightControl() {
         fontFamily: 'system-ui, -apple-system, sans-serif',
       }}
     >
+      <style>{`html, body { width: 100%; height: 100%; }`}</style>
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24 }}>
         <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>Guest Spotlight</h1>

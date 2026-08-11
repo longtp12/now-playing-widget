@@ -21,7 +21,6 @@ export type WidgetStyle = 'default' | 'compact' | 'overlay';
 function NowPlayingDefaultView({ widgetStyle }: { widgetStyle: WidgetStyle }) {
   const { track, isLoading, error } = useLastFmNowPlaying();
   const pageStyle = {
-    minHeight: '100vh',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
@@ -56,7 +55,6 @@ function NowPlayingSetlistView({ widgetStyle }: { widgetStyle: WidgetStyle }) {
     : null;
 
   const pageStyle = {
-    minHeight: '100vh',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
