@@ -17,6 +17,8 @@ export interface UseSetlistSongsResult {
   replaceSongs: (next: SetlistSong[]) => Promise<void>;
   /** Flip the isSecret flag on a single song without changing its position. */
   toggleSecret: (id: string) => Promise<void>;
+  /** Set the isSecret flag on every song at once. */
+  setAllSecret: (isSecret: boolean) => Promise<void>;
   /** Merge partial field updates into a single song (title, artist, artUrl, etc.). */
   updateSong: (id: string, updates: Partial<SetlistSong>) => Promise<void>;
   /**
@@ -147,6 +149,12 @@ export function useSetlistSongs(): UseSetlistSongsResult {
     await updateSongs(next);
   }, [songs, updateSongs]);
 
+  const setAllSecret = useCallback(async (isSecret: boolean) => {
+    const next = songs.map((s) => ({ ...s, isSecret }));
+    setSongs(next);
+    await updateSongs(next);
+  }, [songs, updateSongs]);
+
   const updateSong = useCallback(async (id: string, updates: Partial<SetlistSong>) => {
     const next = songs.map((s) =>
       s.id === id ? { ...s, ...updates } : s
@@ -170,5 +178,5 @@ export function useSetlistSongs(): UseSetlistSongsResult {
     await updateSongs(next);
   }, [songs, updateSongs]);
 
-  return { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs, replaceSongs, toggleSecret, updateSong, batchUpdateVideoIds };
+  return { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs, replaceSongs, toggleSecret, setAllSecret, updateSong, batchUpdateVideoIds };
 }

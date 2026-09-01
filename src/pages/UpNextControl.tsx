@@ -516,7 +516,7 @@ function SortableSongRow({
 
 export function UpNextControl() {
   const [query, setQuery] = useState('');
-  const { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs, replaceSongs, toggleSecret, updateSong, batchUpdateVideoIds } = useSetlistSongs();
+  const { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs, replaceSongs, toggleSecret, setAllSecret, updateSong, batchUpdateVideoIds } = useSetlistSongs();
 
   // Track which row (by song id) is currently open for inline editing.
   // Only one row can be in edit mode at a time.
@@ -611,6 +611,7 @@ export function UpNextControl() {
     reorderSongs(newOrder);
   }
   const { results, isLoading, error } = useTrackSearch(query);
+  const allSecret = songs.length > 0 && songs.every((s) => s.isSecret ?? false);
 
   function practiceButtonBg(): string {
     if (generatedUrl) return 'rgba(239,68,68,0.25)';
@@ -816,6 +817,22 @@ export function UpNextControl() {
           onMouseLeave={(e) => (e.currentTarget.style.color = '#aaa')}
         >
           ↑ Import
+        </button>
+        <button
+          onClick={() => setAllSecret(!allSecret)}
+          disabled={songs.length === 0}
+          title={allSecret ? 'Unhide all songs from the overlay' : 'Hide all songs from the overlay (secret)'}
+          style={{
+            background: allSecret ? 'rgba(234,179,8,0.15)' : 'transparent',
+            border: `1px solid ${allSecret ? 'rgba(234,179,8,0.4)' : 'rgba(255,255,255,0.15)'}`,
+            borderRadius: 6,
+            color: songs.length === 0 ? '#444' : allSecret ? '#eab308' : '#aaa',
+            fontSize: 12,
+            padding: '5px 12px',
+            cursor: songs.length === 0 ? 'default' : 'pointer',
+          }}
+        >
+          {allSecret ? '👁 Unhide All' : '🔒 Secret All'}
         </button>
         <button
           onClick={generatedUrl ? handleOpenYoutube : handleGenerateLink}
