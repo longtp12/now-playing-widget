@@ -2,6 +2,7 @@ import { defineConfig } from "vite";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { fetchTiktokAvatar } from "./src/server/fetchTiktokAvatar.js";
+import { searchItunes } from "./src/server/searchItunes.js";
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -28,21 +29,34 @@ export default defineConfig({
         });
       },
     },
+    // Dev-server middleware for /api/search — mirrors the Vercel production handler
+    // (media=music, entity=song, kind==='song' filtering) so `npm run dev` works
+    // identically to the deployed build.
+    {
+      name: 'api-search-dev-middleware',
+      configureServer(server) {
+        server.middlewares.use('/api/search', async (req, res) => {
+          const url = new URL(req.url || '', 'http://localhost');
+          const term = url.searchParams.get('term') || '';
+          res.setHeader('Content-Type', 'application/json');
+          const result = await searchItunes(term);
+          if ('error' in result) {
+            res.statusCode = result.status;
+            res.end(JSON.stringify({ resultCount: 0, results: [] }));
+          } else {
+            res.statusCode = 200;
+            res.end(JSON.stringify(result));
+          }
+        });
+      },
+    },
   ],
   server: {
-    port: 5174,
+    port: 5173,
     host: true,
     allowedHosts: true,
     headers: {
       "bypass-tunnel-reminder": "true",
-    },
-    proxy: {
-      // In dev, forward /api/search?term=X to itunes.apple.com/search?term=X
-      '/api/search': {
-        target: 'https://itunes.apple.com',
-        changeOrigin: true,
-        rewrite: (path) => path.replace('/api/search', '/search'),
-      },
     },
   },
 });

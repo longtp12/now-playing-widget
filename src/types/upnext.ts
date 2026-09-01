@@ -46,6 +46,8 @@ export interface ItunesTrack {
   artistName: string;
   collectionName: string;
   artworkUrl100: string;
+  kind?: string;
+  primaryGenreName?: string;
 }
 
 export interface ItunesSearchResponse {
