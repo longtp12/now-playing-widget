@@ -20,7 +20,7 @@ async function fetchStorefront(term: string, country?: string): Promise<ItunesRa
 
   const upstream = await fetch(url.toString());
   if (!upstream.ok) throw new Error('Upstream search failed');
-  const data = await upstream.json();
+  const data = (await upstream.json()) as { results?: unknown };
   return Array.isArray(data.results)
     ? data.results.filter((track: ItunesRawResult) => track.kind === 'song')
     : [];
