@@ -4,6 +4,8 @@
  * `npm run dev` behaves identically to the deployed build.
  */
 
+import type { StorefrontCode } from '../shared/storefronts.js';
+
 interface ItunesRawResult {
   kind?: string;
   trackId?: number;
@@ -28,6 +30,7 @@ async function fetchStorefront(term: string, country?: string): Promise<ItunesRa
 
 export async function searchItunes(
   term: string,
+  altStorefront: StorefrontCode = 'gb',
 ): Promise<{ resultCount: number; results: ItunesRawResult[] } | { error: string; status: number }> {
   if (!term) {
     return { error: 'term is required', status: 400 };
@@ -35,13 +38,16 @@ export async function searchItunes(
 
   try {
     // iTunes infers the storefront from the requester's location when no
-    // `country` is given, and some JP tracks (e.g. romanized titles like
-    // "Nautilus" for ヨルシカ's "ノーチラス") are only indexed under that
-    // romanization in the JP storefront. Query both and merge so results
-    // don't depend on where the request happens to be served from.
-    const [primary, jp] = await Promise.all([fetchStorefront(term), fetchStorefront(term, 'jp')]);
+    // `country` is given — on Vercel that's a US datacenter, whose search
+    // index doesn't match some JP catalog tracks under either script (e.g.
+    // ヨルシカ's "ノーチラス" / "Nautilus"). The `gb` storefront reliably
+    // indexes both scripts for this catalog, so it's queried alongside the
+    // primary storefront by default. Other storefronts (jp, us, etc.) only
+    // index some titles/scripts, so they're kept as a manual fallback the
+    // caller can opt into when the default search can't find a track.
+    const [primary, alt] = await Promise.all([fetchStorefront(term), fetchStorefront(term, altStorefront)]);
     const seenIds = new Set(primary.map((track) => track.trackId));
-    const results = [...primary, ...jp.filter((track) => !seenIds.has(track.trackId))];
+    const results = [...primary, ...alt.filter((track) => !seenIds.has(track.trackId))];
     return { resultCount: results.length, results };
   } catch {
     return { error: 'Upstream search failed', status: 502 };

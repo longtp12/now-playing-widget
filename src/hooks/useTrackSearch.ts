@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import type { ItunesTrack, ItunesSearchResponse } from '../types/upnext';
+import type { StorefrontCode } from '../shared/storefronts';
 
 const SEARCH_ENDPOINT = '/api/search';
 const DEBOUNCE_MS = 300;
@@ -43,7 +44,9 @@ function rankResults(tracks: ItunesTrack[], query: string): ItunesTrack[] {
   return scored.slice(0, DISPLAY_LIMIT).map((s) => s.track);
 }
 
-export function useTrackSearch(query: string): UseTrackSearchResult {
+export type SearchStore = StorefrontCode;
+
+export function useTrackSearch(query: string, store: SearchStore = 'gb'): UseTrackSearchResult {
   const [results, setResults] = useState<ItunesTrack[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,7 +71,9 @@ export function useTrackSearch(query: string): UseTrackSearchResult {
       setError(null);
 
       try {
-        const res = await fetch(`${SEARCH_ENDPOINT}?term=${encodeURIComponent(trimmed)}`, { signal: controller.signal });
+        const params = new URLSearchParams({ term: trimmed });
+        if (store !== 'gb') params.set('store', store);
+        const res = await fetch(`${SEARCH_ENDPOINT}?${params}`, { signal: controller.signal });
         if (!res.ok) throw new Error(`Search responded with ${res.status}`);
 
         const data: ItunesSearchResponse = await res.json();
@@ -87,7 +92,7 @@ export function useTrackSearch(query: string): UseTrackSearchResult {
       clearTimeout(timer);
       abortRef.current?.abort();
     };
-  }, [query]);
+  }, [query, store]);
 
   return { results, isLoading, error };
 }

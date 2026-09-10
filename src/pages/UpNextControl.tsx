@@ -18,7 +18,8 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useSetlistSongs } from '../hooks/useSetlistSongs';
-import { useTrackSearch } from '../hooks/useTrackSearch';
+import { useTrackSearch, type SearchStore } from '../hooks/useTrackSearch';
+import { STOREFRONTS } from '../shared/storefronts';
 import { useYoutubePlaylistLink } from '../hooks/useYoutubePlaylistLink';
 import { parseVideoId, isValidVideoId, buildPlaylistUrl } from '../lib/youtubeUtils';
 import type { ItunesTrack, SetlistSong } from '../types/upnext';
@@ -516,6 +517,7 @@ function SortableSongRow({
 
 export function UpNextControl() {
   const [query, setQuery] = useState('');
+  const [searchStore, setSearchStore] = useState<SearchStore>('gb');
   const { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs, replaceSongs, toggleSecret, setAllSecret, updateSong, batchUpdateVideoIds } = useSetlistSongs();
 
   // Track which row (by song id) is currently open for inline editing.
@@ -610,7 +612,7 @@ export function UpNextControl() {
     const newOrder = arrayMove(songs, oldIndex, newIndex).map((s) => s.id);
     reorderSongs(newOrder);
   }
-  const { results, isLoading, error } = useTrackSearch(query);
+  const { results, isLoading, error } = useTrackSearch(query, searchStore);
   const allSecret = songs.length > 0 && songs.every((s) => s.isSecret ?? false);
 
   function practiceButtonBg(): string {
@@ -699,6 +701,34 @@ export function UpNextControl() {
             Searching…
           </span>
         )}
+      </div>
+
+      {/* Storefront select */}
+      <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+        <label htmlFor="search-store" style={{ fontSize: 11, color: '#666' }}>
+          Storefront
+        </label>
+        <select
+          id="search-store"
+          value={searchStore}
+          onChange={(e) => setSearchStore(e.target.value as SearchStore)}
+          title="Search results come from the UK store by default. If a Japanese track isn't found by its English title, switch to the JP store and search its native title instead."
+          style={{
+            fontSize: 11,
+            padding: '4px 8px',
+            borderRadius: 6,
+            border: '1px solid #333',
+            background: '#1e1e1e',
+            color: '#ccc',
+            cursor: 'pointer',
+          }}
+        >
+          {STOREFRONTS.map((s) => (
+            <option key={s.code} value={s.code}>
+              {s.label}
+            </option>
+          ))}
+        </select>
       </div>
 
       {/* Inline search error */}

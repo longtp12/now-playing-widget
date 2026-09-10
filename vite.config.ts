@@ -3,6 +3,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { fetchTiktokAvatar } from "./src/server/fetchTiktokAvatar.js";
 import { searchItunes } from "./src/server/searchItunes.js";
+import { isStorefrontCode } from "./src/shared/storefronts.js";
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -38,8 +39,10 @@ export default defineConfig({
         server.middlewares.use('/api/search', async (req, res) => {
           const url = new URL(req.url || '', 'http://localhost');
           const term = url.searchParams.get('term') || '';
+          const store = url.searchParams.get('store');
+          const altStorefront = isStorefrontCode(store) ? store : 'gb';
           res.setHeader('Content-Type', 'application/json');
-          const result = await searchItunes(term);
+          const result = await searchItunes(term, altStorefront);
           if ('error' in result) {
             res.statusCode = result.status;
             res.end(JSON.stringify({ resultCount: 0, results: [] }));
@@ -52,7 +55,7 @@ export default defineConfig({
     },
   ],
   server: {
-    port: 5173,
+    port: 5174,
     host: true,
     allowedHosts: true,
     headers: {
