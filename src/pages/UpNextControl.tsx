@@ -53,6 +53,12 @@ function ConnectionDot({ status }: { readonly status: 'connecting' | 'subscribed
   );
 }
 
+const ARROW_TITLES: Record<'up' | 'down' | 'first', string> = {
+  up: 'Move up',
+  down: 'Move down',
+  first: 'Move to top',
+};
+
 function ArrowButton({
   direction,
   disabled,
@@ -66,6 +72,7 @@ function ArrowButton({
     <button
       onClick={onClick}
       disabled={disabled}
+      title={ARROW_TITLES[direction]}
       style={{
         background: 'transparent',
         border: '1px solid rgba(255,255,255,0.12)',
@@ -276,6 +283,7 @@ function SortableSongRow({
           touchAction: 'none',
           alignSelf: 'center',
         }}
+        title="Drag to reorder"
         aria-label="Drag to reorder"
         onMouseEnter={(e) => (e.currentTarget.style.color = '#888')}
         onMouseLeave={(e) => (e.currentTarget.style.color = '#444')}
@@ -508,6 +516,7 @@ function SortableSongRow({
           <ArrowButton direction="down" disabled={isLast} onClick={onMoveDown} />
           <button
             onClick={onRemove}
+            title="Remove from set list"
             style={{
               background: 'transparent',
               border: '1px solid rgba(255,255,255,0.12)',
