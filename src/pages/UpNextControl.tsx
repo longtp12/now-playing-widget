@@ -19,15 +19,14 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import { useSetlistSongs } from '../hooks/useSetlistSongs';
 import { useTrackSearch, type SearchStore } from '../hooks/useTrackSearch';
+import { useSongHistory } from '../hooks/useSongHistory';
 import { STOREFRONTS } from '../shared/storefronts';
 import { useYoutubePlaylistLink } from '../hooks/useYoutubePlaylistLink';
 import { parseVideoId, isValidVideoId, buildPlaylistUrl } from '../lib/youtubeUtils';
+import { upgradeArtUrl } from '../lib/setlistIO';
+import { SimilarTracksModal } from '../components/SimilarTracksModal';
+import { RediscoverPanel } from '../components/RediscoverPanel';
 import type { ItunesTrack, SetlistSong } from '../types/upnext';
-
-/** Replace 100x100 thumbnail with 600x600 for higher-res artwork. */
-function upgradeArtUrl(url: string): string {
-  return url.replace('100x100', '600x600');
-}
 
 function ConnectionDot({ status }: { readonly status: 'connecting' | 'subscribed' | 'error' }) {
   let color = '#ef4444';
@@ -94,11 +93,14 @@ function IconButton({
   onClick,
   title,
   active,
+  activeColor = '#eab308',
   children,
 }: {
   onClick: () => void;
   title: string;
   active?: boolean;
+  /** Accent color used when `active` is true. Defaults to the "secret" gold. */
+  activeColor?: string;
   children: React.ReactNode;
 }) {
   return (
@@ -106,10 +108,10 @@ function IconButton({
       onClick={onClick}
       title={title}
       style={{
-        background: active ? 'rgba(234,179,8,0.15)' : 'transparent',
-        border: `1px solid ${active ? 'rgba(234,179,8,0.4)' : 'rgba(255,255,255,0.12)'}`,
+        background: active ? `${activeColor}26` : 'transparent',
+        border: `1px solid ${active ? `${activeColor}66` : 'rgba(255,255,255,0.12)'}`,
         borderRadius: 5,
-        color: active ? '#eab308' : '#888',
+        color: active ? activeColor : '#888',
         fontSize: 13,
         width: 26,
         height: 26,
@@ -144,6 +146,8 @@ function SortableSongRow({
   isFirst,
   isLast,
   isEditing,
+  isDone,
+  doneError,
   onMoveFirst,
   onMoveUp,
   onMoveDown,
@@ -154,12 +158,17 @@ function SortableSongRow({
   onCancelEdit,
   onUpdateVideoId,
   onSkipVideo,
+  onDone,
+  onSuggestSimilar,
 }: {
   readonly song: SetlistSong;
   readonly idx: number;
   readonly isFirst: boolean;
   readonly isLast: boolean;
   readonly isEditing: boolean;
+  /** True while this row's Done confirmation is flashing, just before it's removed. */
+  readonly isDone: boolean;
+  readonly doneError: string | null | undefined;
   readonly onMoveFirst: () => void;
   readonly onMoveUp: () => void;
   readonly onMoveDown: () => void;
@@ -170,6 +179,8 @@ function SortableSongRow({
   readonly onCancelEdit: () => void;
   readonly onUpdateVideoId: (videoId: string | null) => void;
   readonly onSkipVideo: () => void;
+  readonly onDone: () => void;
+  readonly onSuggestSimilar: () => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: song.id });
 
@@ -476,6 +487,14 @@ function SortableSongRow({
       {/* Controls */}
       {!isEditing && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+          {/* Done — logs to history, then removes from the active set list */}
+          <IconButton onClick={onDone} title="Done — mark as played and log to history" active={isDone} activeColor="#22c55e">
+            ✓
+          </IconButton>
+          {/* Suggest similar — Last.fm similar-tracks lookup */}
+          <IconButton onClick={onSuggestSimilar} title="Suggest similar tracks">
+            🔎
+          </IconButton>
           {/* Secret toggle */}
           <IconButton onClick={onToggleSecret} title={isSecret ? 'Unhide from overlay' : 'Hide from overlay (secret)'} active={isSecret}>
             {isSecret ? '🔒' : '👁'}
@@ -511,6 +530,20 @@ function SortableSongRow({
           </button>
         </div>
       )}
+      {doneError && (
+        <div
+          style={{
+            position: 'absolute',
+            left: 12,
+            right: 12,
+            bottom: -18,
+            fontSize: 11,
+            color: '#f87171',
+          }}
+        >
+          {doneError}
+        </div>
+      )}
     </li>
   );
 }
@@ -523,6 +556,60 @@ export function UpNextControl() {
   // Track which row (by song id) is currently open for inline editing.
   // Only one row can be in edit mode at a time.
   const [editingId, setEditingId] = useState<string | null>(null);
+
+  // Set List History — "Done" button state
+  const { logSongPlayed } = useSongHistory();
+  const [doneIds, setDoneIds] = useState<Set<string>>(new Set());
+  const [doneErrors, setDoneErrors] = useState<Record<string, string>>({});
+  const [rediscoverOpen, setRediscoverOpen] = useState(false);
+
+  /**
+   * The entire history-logging mechanism: clicking Done on a song logs it,
+   * then removes it from the active set list. Each click is independent —
+   * there is no separate "save the whole session" step. The two writes hit
+   * separate tables, so a failure in either one is surfaced inline rather
+   * than silently leaving the row in a removed-but-not-logged (or vice versa)
+   * state; on log failure the row is left untouched and can be retried.
+   */
+  async function handleDone(song: SetlistSong) {
+    setDoneErrors((prev) => {
+      if (!(song.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[song.id];
+      return next;
+    });
+    setDoneIds((prev) => new Set(prev).add(song.id));
+    try {
+      await logSongPlayed(song);
+    } catch {
+      setDoneIds((prev) => {
+        const next = new Set(prev);
+        next.delete(song.id);
+        return next;
+      });
+      setDoneErrors((prev) => ({ ...prev, [song.id]: 'Could not log to history — song was not removed.' }));
+      return;
+    }
+    // Brief flash so the filled tick is visible before the row animates out.
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    try {
+      await removeSong(song.id);
+    } catch {
+      setDoneErrors((prev) => ({
+        ...prev,
+        [song.id]: 'Logged to history, but removal from the set list failed — remove it manually.',
+      }));
+    } finally {
+      setDoneIds((prev) => {
+        const next = new Set(prev);
+        next.delete(song.id);
+        return next;
+      });
+    }
+  }
+
+  // "Suggest similar" modal — which song's similar tracks are being browsed, if any
+  const [similarModalSong, setSimilarModalSong] = useState<SetlistSong | null>(null);
 
   // Import state
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -883,7 +970,29 @@ export function UpNextControl() {
         >
           {practiceButtonLabel()}
         </button>
+        <button
+          onClick={() => setRediscoverOpen((v) => !v)}
+          title="Songs you haven't played recently"
+          style={{
+            background: rediscoverOpen ? 'rgba(59,130,246,0.15)' : 'transparent',
+            border: `1px solid ${rediscoverOpen ? 'rgba(59,130,246,0.4)' : 'rgba(255,255,255,0.15)'}`,
+            borderRadius: 6,
+            color: rediscoverOpen ? '#60a5fa' : '#aaa',
+            fontSize: 12,
+            padding: '5px 12px',
+            cursor: 'pointer',
+          }}
+        >
+          🔁 Rediscover
+        </button>
       </div>
+
+      {/* Rediscover panel */}
+      {rediscoverOpen && (
+        <div style={{ marginBottom: 14 }}>
+          <RediscoverPanel currentSongs={songs} onAddSong={addSong} />
+        </div>
+      )}
 
       {/* Generated URL preview */}
       {generatedUrl && (
@@ -1069,6 +1178,8 @@ export function UpNextControl() {
                   isFirst={idx === 0}
                   isLast={idx === songs.length - 1}
                   isEditing={editingId === song.id}
+                  isDone={doneIds.has(song.id)}
+                  doneError={doneErrors[song.id]}
                   onMoveFirst={() => moveSongFirst(song.id)}
                   onMoveUp={() => moveSongUp(song.id)}
                   onMoveDown={() => moveSongDown(song.id)}
@@ -1087,11 +1198,22 @@ export function UpNextControl() {
                       ? updateSong(song.id, { youtubeVideoId: undefined })
                       : updateSong(song.id, { youtubeVideoId: null })
                   }
+                  onDone={() => handleDone(song)}
+                  onSuggestSimilar={() => setSimilarModalSong(song)}
                 />
               ))}
             </ul>
           </SortableContext>
         </DndContext>
+      )}
+
+      {similarModalSong && (
+        <SimilarTracksModal
+          song={similarModalSong}
+          existingSongs={songs}
+          onClose={() => setSimilarModalSong(null)}
+          onAdd={addSong}
+        />
       )}
     </div>
   );

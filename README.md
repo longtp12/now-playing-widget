@@ -130,6 +130,8 @@ src/
   hooks/
     useLastFmNowPlaying.ts     # Polling, visibility handling, now-playing detection
     useSetlistSongs.ts         # Supabase realtime set list (add/remove/reorder)
+    useSongHistory.ts          # Supabase song_play_history (log a play, fetch history)
+    useSimilarTracks.ts        # Last.fm track.getsimilar, for the Suggest Similar modal
     useDominantColor.ts        # Canvas-based dominant color extraction
     useMarqueeOverflow.ts      # Detects text overflow for conditional marquee
     useTrackSearch.ts          # iTunes search with debounce + artist-boost ranking
@@ -142,6 +144,8 @@ src/
     NowPlayingWidget.tsx       # Glassmorphism card, composes all subcomponents
     BlurredArtBackground.tsx   # Blurred/scaled art fill, shared by all card widgets
     NoThumbnailCard.tsx        # Card shell for widgets with no thumbnail (Countdown, Stream Banner)
+    RediscoverPanel.tsx        # Set list history grouped into "haven't played in a while"
+    SimilarTracksModal.tsx     # Last.fm similar-tracks modal, resolves picks through iTunes
   pages/
     UpNextOverlay.tsx          # OBS overlay — reads set list, respects ?mode=setlist
     UpNextControl.tsx          # Set list builder control panel
@@ -216,6 +220,22 @@ The deployed `/up-next` overlay needs these to reach Supabase.
 ### 5. Use the control panel
 
 Bookmark `https://your-site.netlify.app/up-next/control` privately (never add it to OBS). Search for tracks, add them to the list, reorder with ↑/↓ arrows, and remove with ×.
+
+### 6. Set list history & suggestions
+
+The same SQL Editor step above also creates `song_play_history` — run the updated `supabase/schema.sql` (or just the new `song_play_history` block, if you already have the other tables) to enable this.
+
+**Done → build history automatically**
+
+Click the ✓ **Done** button on a song's row the moment you finish playing it during a stream. That one click does two things: logs an independent, timestamped entry to `song_play_history`, then removes the song from the active set list. There's no separate "save the session" step — history is just the accumulation of these per-song clicks over time. If a song repeats later in the same stream, re-add it (search, same as any other song) before marking it Done again; each click still logs its own record regardless of past plays. If logging or removal fails, the row shows an inline error instead of silently leaving history and the set list out of sync.
+
+**Rediscover → surface older songs**
+
+Click **🔁 Rediscover** to open a panel of songs you haven't played in a while — grouped from history by title+artist (case-insensitive), sorted oldest-last-played first, and excluding anything already in your current set list. Each row shows artwork, how long ago it was last played, and a **+ Add to set list** button. Empty until you've marked at least one song Done.
+
+**Suggest Similar → quick related-song ideas**
+
+Click the 🔎 **Suggest similar** icon on any row while building a set list to open a modal of tracks Last.fm considers similar (via `track.getsimilar`), each with a match percentage. Click a result to resolve it through the same iTunes search-and-rank flow used everywhere else in the app (for clean artwork/metadata) and add it to the set list — the modal then closes automatically. Songs already in your current set list are filtered out of the suggestions. Niche tracks with no Last.fm similarity data show a quiet "No similar tracks found" state rather than an error.
 
 ---
 

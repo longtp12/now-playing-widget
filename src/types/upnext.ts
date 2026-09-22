@@ -40,6 +40,16 @@ export interface SetlistSong {
   youtubeVideoId?: string | null;
 }
 
+/** One archival record of a song being marked "Done" during a stream. */
+export interface SongPlayHistoryEntry {
+  id: string;
+  /** ISO timestamp of when the song was marked Done. */
+  playedAt: string;
+  title: string;
+  artist: string;
+  artUrl: string | null;
+}
+
 export interface ItunesTrack {
   trackId: number;
   trackName: string;

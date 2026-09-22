@@ -1,0 +1,64 @@
+import type { SetlistSong, SongPlayHistoryEntry } from '../types/upnext';
+
+export interface RediscoverEntry {
+  title: string;
+  artist: string;
+  artUrl: string | null;
+  /** Most recent playedAt across all logged plays of this song (ISO timestamp). */
+  lastPlayedAt: string;
+}
+
+function songKey(title: string, artist: string): string {
+  return `${title.trim().toLowerCase()}::${artist.trim().toLowerCase()}`;
+}
+
+/**
+ * Groups history entries by title+artist (case-insensitive), keeping only the
+ * most recent play per unique song, excludes anything already in the current
+ * active set list, and sorts oldest-last-played first — the "haven't played
+ * this in a while" order the Rediscover panel wants.
+ */
+export function buildRediscoverList(
+  history: SongPlayHistoryEntry[],
+  currentSongs: SetlistSong[],
+): RediscoverEntry[] {
+  const currentKeys = new Set(currentSongs.map((s) => songKey(s.title, s.artist)));
+  const mostRecent = new Map<string, RediscoverEntry>();
+
+  for (const entry of history) {
+    const key = songKey(entry.title, entry.artist);
+    const existing = mostRecent.get(key);
+    if (!existing || new Date(entry.playedAt) > new Date(existing.lastPlayedAt)) {
+      mostRecent.set(key, {
+        title: entry.title,
+        artist: entry.artist,
+        artUrl: entry.artUrl,
+        lastPlayedAt: entry.playedAt,
+      });
+    }
+  }
+
+  return Array.from(mostRecent.values())
+    .filter((e) => !currentKeys.has(songKey(e.title, e.artist)))
+    .sort((a, b) => new Date(a.lastPlayedAt).getTime() - new Date(b.lastPlayedAt).getTime());
+}
+
+/** Formats an ISO timestamp as a short relative string, e.g. "3 weeks ago". */
+export function timeAgo(iso: string): string {
+  const diffSec = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
+  if (diffSec < 60) return 'just now';
+
+  const units: [string, number][] = [
+    ['year', 31536000],
+    ['month', 2592000],
+    ['week', 604800],
+    ['day', 86400],
+    ['hour', 3600],
+    ['minute', 60],
+  ];
+  for (const [label, secs] of units) {
+    const count = Math.floor(diffSec / secs);
+    if (count >= 1) return `${count} ${label}${count === 1 ? '' : 's'} ago`;
+  }
+  return 'just now';
+}

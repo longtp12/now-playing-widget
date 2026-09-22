@@ -98,3 +98,22 @@ create policy "public read" on stream_banner_state for select using (true);
 create policy "public write" on stream_banner_state for update using (true);
 
 alter publication supabase_realtime add table stream_banner_state;
+
+-- ============================================================
+-- Set List History — archival log of songs marked "Done" during a stream
+-- ============================================================
+-- Append-only: rows are written by "Done" clicks in the control panel and
+-- read by the Rediscover panel. Not realtime-synced (write-once, read-when-
+-- needed) and intentionally decoupled from the live setlist_songs table.
+
+create table song_play_history (
+  id uuid primary key default gen_random_uuid(),
+  played_at timestamptz not null default now(),
+  title text not null,
+  artist text not null,
+  art_url text
+);
+
+alter table song_play_history enable row level security;
+create policy "public read" on song_play_history for select using (true);
+create policy "public write" on song_play_history for insert with check (true);

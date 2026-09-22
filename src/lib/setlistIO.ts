@@ -1,5 +1,10 @@
 import type { SetlistSong } from '../types/upnext';
 
+/** Replace iTunes' 100x100 thumbnail with 600x600 for higher-res artwork. */
+export function upgradeArtUrl(url: string): string {
+  return url.replace('100x100', '600x600');
+}
+
 /**
  * Returns only the songs that are not marked as secret.
  * Both overlay components use this before indexing so the filtering

@@ -80,13 +80,20 @@ export function useSetlistSongs(): UseSetlistSongsResult {
     return () => { supabase.removeChannel(channel); };
   }, []);
 
-  /** Write the full array back in one update — all mutations go through here. */
+  /**
+   * Write the full array back in one update — all mutations go through here.
+   * Throws on failure so callers that need to know (e.g. the Done button's
+   * log-then-remove sequence) can surface an inline error instead of assuming success.
+   */
   const updateSongs = useCallback(async (next: SetlistSong[]) => {
     const { error } = await supabase
       .from('setlist_songs')
       .update({ songs: next })
       .eq('id', 1);
-    if (error) console.error('[useSetlistSongs] update failed:', error);
+    if (error) {
+      console.error('[useSetlistSongs] update failed:', error);
+      throw error;
+    }
   }, []);
 
   const addSong = useCallback(async (song: Omit<SetlistSong, 'id'>) => {

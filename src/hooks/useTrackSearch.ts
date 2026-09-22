@@ -46,6 +46,24 @@ function rankResults(tracks: ItunesTrack[], query: string): ItunesTrack[] {
 
 export type SearchStore = StorefrontCode;
 
+/**
+ * The same fetch-and-rank flow useTrackSearch uses, exposed as a standalone
+ * async call for one-off resolutions (e.g. resolving a Last.fm suggestion to
+ * clean iTunes art/metadata) where a debounced hook doesn't fit.
+ */
+export async function searchTracks(
+  term: string,
+  store: SearchStore = 'gb',
+  signal?: AbortSignal,
+): Promise<ItunesTrack[]> {
+  const params = new URLSearchParams({ term });
+  if (store !== 'gb') params.set('store', store);
+  const res = await fetch(`${SEARCH_ENDPOINT}?${params}`, { signal });
+  if (!res.ok) throw new Error(`Search responded with ${res.status}`);
+  const data: ItunesSearchResponse = await res.json();
+  return rankResults(data.results, term);
+}
+
 export function useTrackSearch(query: string, store: SearchStore = 'gb'): UseTrackSearchResult {
   const [results, setResults] = useState<ItunesTrack[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -71,13 +89,7 @@ export function useTrackSearch(query: string, store: SearchStore = 'gb'): UseTra
       setError(null);
 
       try {
-        const params = new URLSearchParams({ term: trimmed });
-        if (store !== 'gb') params.set('store', store);
-        const res = await fetch(`${SEARCH_ENDPOINT}?${params}`, { signal: controller.signal });
-        if (!res.ok) throw new Error(`Search responded with ${res.status}`);
-
-        const data: ItunesSearchResponse = await res.json();
-        setResults(rankResults(data.results, trimmed));
+        setResults(await searchTracks(trimmed, store, controller.signal));
       } catch (err) {
         if ((err as DOMException).name === 'AbortError') return;
         console.error('[useTrackSearch] fetch failed:', err);

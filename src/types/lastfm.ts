@@ -47,3 +47,22 @@ export interface LastFmErrorResponse {
   error: number;
   message: string;
 }
+
+/** A single track entry from track.getsimilar */
+export interface LastFmSimilarTrack {
+  name: string;
+  artist: { name: string; mbid?: string; url?: string };
+  /** Relevance score as a numeric string, e.g. "0.812" — parse with parseFloat. */
+  match: string;
+  url?: string;
+  mbid?: string;
+}
+
+/** Successful JSON response from track.getsimilar */
+export interface LastFmSimilarTracksResponse {
+  similartracks: {
+    /** Absent (missing key) when there is no similar-track data for the given track. */
+    track?: LastFmSimilarTrack | LastFmSimilarTrack[];
+    '@attr': { artist: string; track: string };
+  };
+}
