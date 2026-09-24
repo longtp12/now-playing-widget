@@ -26,6 +26,8 @@ import { parseVideoId, isValidVideoId, buildPlaylistUrl } from '../lib/youtubeUt
 import { upgradeArtUrl } from '../lib/setlistIO';
 import { SimilarTracksModal } from '../components/SimilarTracksModal';
 import { RediscoverPanel } from '../components/RediscoverPanel';
+import { Tooltip } from '../components/Tooltip';
+import { Check, Search, Eye, Lock, Pencil, ChevronUp, ChevronDown, ChevronsUp, X } from 'lucide-react';
 import type { ItunesTrack, SetlistSong } from '../types/upnext';
 
 function ConnectionDot({ status }: { readonly status: 'connecting' | 'subscribed' | 'error' }) {
@@ -69,10 +71,11 @@ function ArrowButton({
   onClick: () => void;
 }) {
   return (
+    <Tooltip label={ARROW_TITLES[direction]}>
     <button
       onClick={onClick}
       disabled={disabled}
-      title={ARROW_TITLES[direction]}
+      aria-label={ARROW_TITLES[direction]}
       style={{
         background: 'transparent',
         border: '1px solid rgba(255,255,255,0.12)',
@@ -88,10 +91,11 @@ function ArrowButton({
         flexShrink: 0,
       }}
     >
-      {direction === 'up' && '↑'}
-      {direction === 'down' && '↓'}
-      {direction === 'first' && '↑↑'}
+      {direction === 'up' && <ChevronUp size={15} />}
+      {direction === 'down' && <ChevronDown size={15} />}
+      {direction === 'first' && <ChevronsUp size={15} />}
     </button>
+    </Tooltip>
   );
 }
 
@@ -111,9 +115,10 @@ function IconButton({
   children: React.ReactNode;
 }) {
   return (
+    <Tooltip label={title}>
     <button
       onClick={onClick}
-      title={title}
+      aria-label={title}
       style={{
         background: active ? `${activeColor}26` : 'transparent',
         border: `1px solid ${active ? `${activeColor}66` : 'rgba(255,255,255,0.12)'}`,
@@ -132,6 +137,7 @@ function IconButton({
     >
       {children}
     </button>
+    </Tooltip>
   );
 }
 
@@ -283,7 +289,6 @@ function SortableSongRow({
           touchAction: 'none',
           alignSelf: 'center',
         }}
-        title="Drag to reorder"
         aria-label="Drag to reorder"
         onMouseEnter={(e) => (e.currentTarget.style.color = '#888')}
         onMouseLeave={(e) => (e.currentTarget.style.color = '#444')}
@@ -495,48 +500,48 @@ function SortableSongRow({
       {/* Controls */}
       {!isEditing && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-          {/* Done — logs to history, then removes from the active set list */}
-          <IconButton onClick={onDone} title="Done — mark as played and log to history" active={isDone} activeColor="#22c55e">
-            ✓
-          </IconButton>
           {/* Suggest similar — Last.fm similar-tracks lookup */}
           <IconButton onClick={onSuggestSimilar} title="Suggest similar tracks">
-            🔎
+            <Search size={14} />
           </IconButton>
           {/* Secret toggle */}
           <IconButton onClick={onToggleSecret} title={isSecret ? 'Unhide from overlay' : 'Hide from overlay (secret)'} active={isSecret}>
-            {isSecret ? '🔒' : '👁'}
+            {isSecret ? <Lock size={14} /> : <Eye size={14} />}
           </IconButton>
           {/* Edit */}
           <IconButton onClick={onStartEdit} title="Edit song info">
-            ✏️
+            <Pencil size={14} />
           </IconButton>
           <ArrowButton direction="first" disabled={isFirst} onClick={onMoveFirst} />
           <ArrowButton direction="up" disabled={isFirst} onClick={onMoveUp} />
           <ArrowButton direction="down" disabled={isLast} onClick={onMoveDown} />
-          <button
-            onClick={onRemove}
-            title="Remove from set list"
-            style={{
-              background: 'transparent',
-              border: '1px solid rgba(255,255,255,0.12)',
-              borderRadius: 5,
-              color: '#888',
-              fontSize: 14,
-              width: 26,
-              height: 26,
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
-            }}
-            onMouseEnter={(e) => (e.currentTarget.style.color = '#ef4444')}
-            onMouseLeave={(e) => (e.currentTarget.style.color = '#888')}
-            aria-label="Remove"
-          >
-            ×
-          </button>
+          <Tooltip label="Remove from set list">
+            <button
+              onClick={onRemove}
+              style={{
+                background: 'transparent',
+                border: '1px solid rgba(255,255,255,0.12)',
+                borderRadius: 5,
+                color: '#888',
+                width: 26,
+                height: 26,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.color = '#ef4444')}
+              onMouseLeave={(e) => (e.currentTarget.style.color = '#888')}
+              aria-label="Remove from set list"
+            >
+              <X size={15} />
+            </button>
+          </Tooltip>
+          {/* Done — logs to history, then removes from the active set list */}
+          <IconButton onClick={onDone} title="Done — mark as played and log to history" active={isDone} activeColor="#22c55e">
+            <Check size={15} />
+          </IconButton>
         </div>
       )}
       {doneError && (
