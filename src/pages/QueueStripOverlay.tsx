@@ -22,16 +22,7 @@ export function QueueStripOverlay() {
   return (
     <>
       <style>{`html, body { background: transparent !important; margin: 0; width: fit-content; height: fit-content; }`}</style>
-      <div
-        style={{
-          minHeight: "100vh",
-          display: "flex",
-          alignItems: "flex-start",
-          justifyContent: "flex-start",
-          padding: 0,
-          background: "transparent",
-        }}
-      >
+      <div className="flex min-h-screen items-start justify-start bg-transparent p-0">
         <QueueStrip songs={visibleSongs} startIndex={isSetlistMode ? 2 : 1} />
       </div>
     </>

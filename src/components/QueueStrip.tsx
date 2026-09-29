@@ -16,33 +16,11 @@ interface QueueStripProps {
   startIndex?: number;
 }
 
-const labelStyle: React.CSSProperties = {
-  color: 'rgba(255,255,255,0.4)',
-  // Same fontSize/lineHeight as entryStyle so both share one text baseline —
-  // differing sizes here would center-align without ever lining up on a row.
-  fontSize: 11,
-  fontWeight: 700,
-  lineHeight: 1,
-  letterSpacing: '0.12em',
-  textTransform: 'uppercase',
-  fontFamily: 'system-ui, -apple-system, sans-serif',
-  flexShrink: 0,
-};
-
-const entryStyle: React.CSSProperties = {
-  color: 'rgba(255,255,255,0.5)',
-  fontSize: 11,
-  fontWeight: 500,
-  lineHeight: 1,
-  fontFamily: 'system-ui, -apple-system, sans-serif',
-  whiteSpace: 'nowrap',
-};
-
-const dotStyle: React.CSSProperties = {
-  color: 'rgba(255,255,255,0.25)',
-  fontSize: 11,
-  lineHeight: 1,
-};
+// Same text-[11px]/leading-none as ENTRY so label and entries share one text baseline —
+// differing sizes here would center-align without ever lining up on a row.
+const LABEL = 'shrink-0 text-[11px] leading-none font-bold tracking-[0.12em] text-white/40 uppercase';
+const ENTRY = 'text-[11px] leading-none font-medium whitespace-nowrap text-white/50';
+const DOT = 'text-[11px] leading-none text-white/25';
 
 /** Slim auto-scrolling ticker of set-list entries beyond what the cards above already show. */
 export function QueueStrip({ songs, startIndex = 2 }: QueueStripProps) {
@@ -60,11 +38,11 @@ export function QueueStrip({ songs, startIndex = 2 }: QueueStripProps) {
   if (queued.length === 0) return null;
 
   const entries = (
-    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+    <div className="inline-flex items-center gap-2.5">
       {queued.map((song, i) => (
         <Fragment key={song.id}>
-          {i > 0 && <span style={dotStyle}>·</span>}
-          <span style={entryStyle}>
+          {i > 0 && <span className={DOT}>·</span>}
+          <span className={ENTRY}>
             {/* +1 converts the slice's own 0-based index back into a real
                 filtered-list position; +startIndex accounts for the entries
                 (Now Playing / Up Next) already displayed before this strip. */}
@@ -76,46 +54,19 @@ export function QueueStrip({ songs, startIndex = 2 }: QueueStripProps) {
   );
 
   return (
-    <div
-      style={{
-        position: 'relative',
-        width: 300,
-        height: 38,
-        borderRadius: 10,
-        background: 'rgba(15,15,20,0.55)',
-        backdropFilter: 'blur(8px)',
-        WebkitBackdropFilter: 'blur(8px)',
-        border: '1px solid rgba(255,255,255,0.06)',
-        boxSizing: 'border-box',
-        display: 'flex',
-        alignItems: 'center',
-        gap: 10,
-        padding: '0 12px',
-        overflow: 'hidden',
-      }}
-    >
+    <div className="relative box-border flex h-[38px] w-[300px] items-center gap-2.5 overflow-hidden rounded-[10px] border border-white/[0.06] bg-[rgba(15,15,20,0.55)] px-3 backdrop-blur-[8px]">
       {/* Label stays fixed — only the entries below scroll. */}
-      <span style={labelStyle}>Queue</span>
+      <span className={LABEL}>Queue</span>
 
-      <div
-        ref={ref}
-        style={{
-          overflow: 'hidden',
-          whiteSpace: 'nowrap',
-          width: '100%',
-          height: '100%',
-          display: 'flex',
-          alignItems: 'center',
-        }}
-      >
+      <div ref={ref} className="flex h-full w-full items-center overflow-hidden whitespace-nowrap">
         {shouldMarquee ? (
           <motion.div
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 10, willChange: 'transform' }}
+            className="inline-flex items-center gap-2.5 will-change-transform"
             animate={{ x: ['0%', '-50%'] }}
             transition={{ duration, repeat: Infinity, ease: 'linear' }}
           >
             {entries}
-            <span style={dotStyle}>·</span>
+            <span className={DOT}>·</span>
             {entries}
           </motion.div>
         ) : (

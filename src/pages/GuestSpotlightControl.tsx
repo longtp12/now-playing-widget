@@ -3,45 +3,33 @@ import { useGuestSpotlightStore } from '../hooks/useGuestSpotlightStore';
 
 // ── Connection status indicator ───────────────────────────────────────────────
 
+const DOT_COLORS = {
+  subscribed: 'bg-[#22c55e] shadow-[0_0_6px_#22c55e]',
+  connecting: 'bg-[#eab308] shadow-[0_0_6px_#eab308]',
+  error: 'bg-[#ef4444] shadow-[0_0_6px_#ef4444]',
+} as const;
+
+const DOT_LABELS = { subscribed: 'Connected', connecting: 'Connecting…', error: 'Error' } as const;
+
 function ConnectionDot({ status }: { readonly status: 'connecting' | 'subscribed' | 'error' }) {
-  let color = '#ef4444';
-  if (status === 'subscribed') color = '#22c55e';
-  else if (status === 'connecting') color = '#eab308';
-
-  let label = 'Error';
-  if (status === 'subscribed') label = 'Connected';
-  else if (status === 'connecting') label = 'Connecting…';
-
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, color: '#aaa' }}>
-      <span
-        style={{
-          display: 'inline-block',
-          width: 8,
-          height: 8,
-          borderRadius: '50%',
-          background: color,
-          boxShadow: `0 0 6px ${color}`,
-        }}
-      />
-      {label}
+    <span className="inline-flex items-center gap-[5px] text-xs text-[#aaa]">
+      <span className={`inline-block size-2 rounded-full ${DOT_COLORS[status]}`} />
+      {DOT_LABELS[status]}
     </span>
   );
 }
 
-// ── Shared input style ────────────────────────────────────────────────────────
+// ── Shared styles ─────────────────────────────────────────────────────────────
 
-const inputStyle: React.CSSProperties = {
-  background: '#1a1a1a',
-  border: '1px solid #444',
-  borderRadius: 6,
-  color: '#fff',
-  fontSize: 13,
-  padding: '7px 10px',
-  width: '100%',
-  boxSizing: 'border-box',
-  outline: 'none',
-};
+const INPUT =
+  'box-border w-full rounded-md border border-[#444] bg-[#1a1a1a] px-2.5 py-[7px] text-[13px] text-white outline-none';
+
+const SECTION_LABEL = 'mb-1 block text-[11px] tracking-[0.06em] text-[#888] uppercase';
+
+const FIELD_WRAP = 'mb-3.5';
+
+const FIELD_WARNING = 'mt-1 text-[11px] text-[#f97316]';
 
 // ── Control panel ─────────────────────────────────────────────────────────────
 
@@ -152,38 +140,19 @@ export function GuestSpotlightControl() {
 
   // ── Render ────────────────────────────────────────────────────────────────
 
-  const sectionLabel: React.CSSProperties = {
-    display: 'block',
-    fontSize: 11,
-    color: '#888',
-    marginBottom: 4,
-    textTransform: 'uppercase',
-    letterSpacing: '0.06em',
-  };
-
-  const fieldWrap: React.CSSProperties = { marginBottom: 14 };
-
   return (
-    <div
-      style={{
-        minHeight: '100vh',
-        background: '#111',
-        color: '#fff',
-        padding: 28,
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-      }}
-    >
+    <div className="min-h-screen bg-[#111] p-7 text-white">
       <style>{`html, body { width: 100%; height: 100%; }`}</style>
       {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24 }}>
-        <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>Guest Spotlight</h1>
+      <div className="mb-6 flex items-center justify-between">
+        <h1 className="m-0 text-lg font-bold">Guest Spotlight</h1>
         <ConnectionDot status={connectionStatus} />
       </div>
 
       {/* Handle + Fetch User */}
-      <div style={fieldWrap}>
-        <label htmlFor="gs-handle" style={sectionLabel}>TikTok Handle</label>
-        <div style={{ display: 'flex', gap: 8 }}>
+      <div className={FIELD_WRAP}>
+        <label htmlFor="gs-handle" className={SECTION_LABEL}>TikTok Handle</label>
+        <div className="flex gap-2">
           <input
             id="gs-handle"
             type="text"
@@ -191,38 +160,18 @@ export function GuestSpotlightControl() {
             value={handleInput}
             onChange={(e) => setHandleInput(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && canFetch && handleFetchUser()}
-            style={{ ...inputStyle, flex: 1 }}
+            className={`${INPUT} flex-1`}
           />
           <button
             onClick={handleFetchUser}
             disabled={!canFetch}
-            style={{
-              padding: '7px 14px',
-              borderRadius: 6,
-              border: 'none',
-              background: canFetch ? '#7c3aed' : '#333',
-              color: canFetch ? '#fff' : '#666',
-              fontSize: 13,
-              fontWeight: 600,
-              cursor: canFetch ? 'pointer' : 'default',
-              whiteSpace: 'nowrap',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-            }}
+            className={`flex items-center gap-1.5 rounded-md border-none px-3.5 py-[7px] text-[13px] font-semibold whitespace-nowrap ${
+              canFetch ? 'cursor-pointer bg-[#7c3aed] text-white' : 'cursor-default bg-[#333] text-[#666]'
+            }`}
           >
             {isFetching ? (
               <>
-                <span
-                  style={{
-                    display: 'inline-block',
-                    width: 12,
-                    height: 12,
-                    border: '2px solid rgba(255,255,255,0.3)',
-                    borderTop: '2px solid #fff',
-                    borderRadius: '50%',
-                    animation: 'spin 0.6s linear infinite',
-                  }}
+                <span className="inline-block size-3 animate-spin rounded-full border-2 border-white/30 border-t-white"
                 />{' '}Fetching…
               </>
             ) : (
@@ -233,69 +182,56 @@ export function GuestSpotlightControl() {
       </div>
 
       {/* Display Name */}
-      <div style={fieldWrap}>
-        <label htmlFor="gs-display-name" style={sectionLabel}>Display Name</label>
+      <div className={FIELD_WRAP}>
+        <label htmlFor="gs-display-name" className={SECTION_LABEL}>Display Name</label>
         <input
           id="gs-display-name"
           type="text"
           placeholder="Creator's display name"
           value={displayNameInput}
           onChange={(e) => setDisplayNameInput(e.target.value)}
-          style={inputStyle}
+          className={INPUT}
         />
         {nameStatus === 'failed' && (
-          <p style={{ margin: '4px 0 0', fontSize: 11, color: '#f97316' }}>
+          <p className={FIELD_WARNING}>
             Couldn't auto-fetch — edit manually
           </p>
         )}
       </div>
 
       {/* Avatar URL + live preview */}
-      <div style={fieldWrap}>
-        <label htmlFor="gs-avatar-url" style={sectionLabel}>Avatar URL</label>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
-          <div style={{ flex: 1 }}>
+      <div className={FIELD_WRAP}>
+        <label htmlFor="gs-avatar-url" className={SECTION_LABEL}>Avatar URL</label>
+        <div className="flex items-start gap-2.5">
+          <div className="flex-1">
             <input
               id="gs-avatar-url"
               type="text"
               placeholder="https://…"
               value={avatarUrlInput}
               onChange={(e) => setAvatarUrlInput(e.target.value)}
-              style={inputStyle}
+              className={INPUT}
             />
             {avatarStatus === 'failed' && (
-              <p style={{ margin: '4px 0 0', fontSize: 11, color: '#f97316' }}>
+              <p className={FIELD_WARNING}>
                 Couldn't auto-fetch — paste a URL manually
               </p>
             )}
           </div>
           {/* Live avatar preview */}
-          <div
-            style={{
-              flexShrink: 0,
-              width: 44,
-              height: 44,
-              borderRadius: '50%',
-              overflow: 'hidden',
-              background: 'rgba(255,255,255,0.06)',
-              border: '1px solid rgba(255,255,255,0.12)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
+          <div className="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/[0.12] bg-white/[0.06]">
             {avatarUrlInput ? (
               <img
                 src={avatarUrlInput}
                 alt="Avatar preview"
-                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                className="block size-full object-cover"
               />
             ) : (
               <svg
                 xmlns="http://www.w3.org/2000/svg"
                 viewBox="0 0 24 24"
                 fill="currentColor"
-                style={{ width: 22, height: 22, color: 'rgba(255,255,255,0.25)' }}
+                className="size-[22px] text-white/25"
               >
                 <path
                   fillRule="evenodd"
@@ -309,35 +245,16 @@ export function GuestSpotlightControl() {
       </div>
 
       {/* Action buttons */}
-      <div style={{ display: 'flex', gap: 10, marginTop: 6 }}>
+      <div className="mt-1.5 flex gap-2.5">
         <button
           onClick={handleSave}
-          style={{
-            flex: 1,
-            padding: '9px 0',
-            borderRadius: 6,
-            border: 'none',
-            background: '#16a34a',
-            color: '#fff',
-            fontSize: 14,
-            fontWeight: 600,
-            cursor: 'pointer',
-          }}
+          className="flex-1 cursor-pointer rounded-md border-none bg-[#16a34a] py-[9px] text-sm font-semibold text-white"
         >
           Save
         </button>
         <button
           onClick={handleClear}
-          style={{
-            padding: '9px 18px',
-            borderRadius: 6,
-            border: '1px solid #444',
-            background: 'transparent',
-            color: '#aaa',
-            fontSize: 14,
-            fontWeight: 600,
-            cursor: 'pointer',
-          }}
+          className="cursor-pointer rounded-md border border-[#444] bg-transparent px-[18px] py-[9px] text-sm font-semibold text-[#aaa]"
         >
           Clear
         </button>
@@ -345,49 +262,27 @@ export function GuestSpotlightControl() {
 
       {/* Live preview of what's currently saved */}
       {(guest.displayName || guest.handle) && (
-        <div
-          style={{
-            marginTop: 28,
-            padding: '12px 14px',
-            borderRadius: 8,
-            background: 'rgba(255,255,255,0.04)',
-            border: '1px solid rgba(255,255,255,0.08)',
-          }}
-        >
-          <p style={{ margin: '0 0 6px', fontSize: 11, color: '#666', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+        <div className="mt-7 rounded-lg border border-white/[0.08] bg-white/[0.04] px-3.5 py-3">
+          <p className="mb-1.5 text-[11px] tracking-[0.06em] text-[#666] uppercase">
             Live overlay
           </p>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div
-              style={{
-                width: 36,
-                height: 36,
-                borderRadius: '50%',
-                overflow: 'hidden',
-                background: 'rgba(255,255,255,0.06)',
-                flexShrink: 0,
-              }}
-            >
+          <div className="flex items-center gap-2.5">
+            <div className="size-9 shrink-0 overflow-hidden rounded-full bg-white/[0.06]">
               {guest.avatarUrl && (
                 <img
                   src={guest.avatarUrl}
                   alt=""
-                  style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                  className="block size-full object-cover"
                 />
               )}
             </div>
             <div>
-              <div style={{ fontSize: 13, fontWeight: 700 }}>{guest.displayName}</div>
-              {guest.handle && <div style={{ fontSize: 11, color: '#888' }}>@{guest.handle}</div>}
+              <div className="text-[13px] font-bold">{guest.displayName}</div>
+              {guest.handle && <div className="text-[11px] text-[#888]">@{guest.handle}</div>}
             </div>
           </div>
         </div>
       )}
-
-      {/* Spinner keyframes */}
-      <style>{`
-        @keyframes spin { to { transform: rotate(360deg); } }
-      `}</style>
     </div>
   );
 }

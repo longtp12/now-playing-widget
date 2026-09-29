@@ -62,8 +62,8 @@ export function RowOverflowMenu({ children }: { readonly children: React.ReactNo
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -2, scale: 0.98 }}
               transition={{ duration: 0.12 }}
-              style={{ position: 'fixed', left: pos.x, top: pos.y, translateX: '-100%' }}
-              className="z-[1000] flex min-w-[190px] flex-col gap-0.5 rounded-lg border border-white/10 bg-[#18181b] p-1.5 shadow-xl"
+              style={{ left: pos.x, top: pos.y, translateX: '-100%' }}
+              className="fixed z-[1000] flex min-w-[190px] flex-col gap-0.5 rounded-lg border border-white/10 bg-[#18181b] p-1.5 shadow-xl"
               onClick={() => setOpen(false)}
             >
               {children}

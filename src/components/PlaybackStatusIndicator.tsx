@@ -21,22 +21,12 @@ export function PlaybackStatusIndicator({ status, dominantColor }: PlaybackStatu
   if (status === 'playing') {
     const delays = [0, 0.25, 0.1, 0.35];
     return (
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'flex-end',
-          gap: 2,
-          height: 18,
-        }}
-      >
+      <div className="flex h-[18px] items-end gap-0.5">
         {delays.map((delay, i) => (
           <motion.div
             key={i}
-            style={{
-              width: 3,
-              borderRadius: 2,
-              background: barColor,
-            }}
+            className="w-[3px] rounded-[2px]"
+            style={{ background: barColor }}
             animate={{ height: ['5px', '16px', '7px', '13px', '5px'] }}
             transition={{
               duration: 1.1,
@@ -55,23 +45,9 @@ export function PlaybackStatusIndicator({ status, dominantColor }: PlaybackStatu
       ? `rgba(${dominantColor[0]}, ${dominantColor[1]}, ${dominantColor[2]}, 0.45)`
       : 'rgba(96,165,250,0.45)';
     return (
-      <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-        <div
-          style={{
-            width: 3,
-            height: 14,
-            borderRadius: 2,
-            background: pauseColor,
-          }}
-        />
-        <div
-          style={{
-            width: 3,
-            height: 14,
-            borderRadius: 2,
-            background: pauseColor,
-          }}
-        />
+      <div className="flex items-center gap-0.5">
+        <div className="h-3.5 w-[3px] rounded-[2px]" style={{ background: pauseColor }} />
+        <div className="h-3.5 w-[3px] rounded-[2px]" style={{ background: pauseColor }} />
       </div>
     );
   }

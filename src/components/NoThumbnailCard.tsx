@@ -34,37 +34,23 @@ export function NoThumbnailCard({ backgroundUrl, children, width = 300, maxWidth
       exit={{ opacity: 0, y: 8 }}
       transition={{ duration: 0.35, ease: 'easeInOut' }}
       style={{
-        position: 'relative',
-        borderRadius: 12,
-        padding: '12px 16px',
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'center',
-        // Column flex containers default to `align-items: stretch`, which would make
-        // children stretch to fill a not-yet-determined fit-content width — a circular
-        // dependency that collapses layout. flex-start breaks that cycle.
-        alignItems: isFitContent ? 'flex-start' : 'stretch',
-        width: isFitContent ? 'fit-content' : width,
+        width: isFitContent ? undefined : width,
         maxWidth: isFitContent ? maxWidth : undefined,
-        background: hasValidArt
-          ? 'rgba(8,4,18,0.45)'
-          : 'linear-gradient(135deg, rgba(10,6,24,0.72) 0%, rgba(20,12,44,0.62) 100%)',
-        backdropFilter: 'blur(20px)',
-        WebkitBackdropFilter: 'blur(20px)',
-        border: '1px solid rgba(255,255,255,0.08)',
-        boxSizing: 'border-box',
-        overflow: 'hidden',
       }}
+      // Column flex containers default to `align-items: stretch`, which would make
+      // children stretch to fill a not-yet-determined fit-content width — a circular
+      // dependency that collapses layout. items-start breaks that cycle.
+      className={`relative flex flex-col justify-center overflow-hidden rounded-xl border border-white/[0.08] px-4 py-3 backdrop-blur-[20px] ${
+        isFitContent ? 'w-fit items-start' : 'items-stretch'
+      } ${
+        hasValidArt
+          ? 'bg-[rgba(8,4,18,0.45)]'
+          : 'bg-[linear-gradient(135deg,rgba(10,6,24,0.72)_0%,rgba(20,12,44,0.62)_100%)]'
+      }`}
     >
       <BlurredArtBackground artUrl={backgroundUrl} hasValidArt={hasValidArt} dimmed />
 
-      <div
-        style={{
-          position: 'relative',
-          zIndex: 2,
-          minWidth: 0,
-        }}
-      >
+      <div className="relative z-[2] min-w-0">
         {children}
       </div>
     </motion.div>

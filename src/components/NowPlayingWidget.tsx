@@ -44,39 +44,19 @@ export function NowPlayingWidget({
   const isOverlay = style === "overlay";
 
   const discSize = isCompact ? 72 : 120;
-  const cardPadding = isCompact ? "14px 16px" : "20px 22px";
-  const maxWidth = isCompact ? 300 : 380;
-  const contentGap = isCompact ? 14 : 20;
+  const discClass = isCompact ? "size-[72px]" : "size-[120px]";
+  const rowGap = isCompact ? "gap-3.5" : "gap-5";
+  const cardPadding = isCompact ? "px-4 py-3.5" : "px-[22px] py-5";
+  const cardMaxWidth = isCompact ? "max-w-[300px]" : "max-w-[380px]";
 
   // Overlay: no card background/border/shadow — just floating content
-  const cardStyle = isOverlay
-    ? {
-        position: "relative" as const,
-        padding: cardPadding,
-        display: "flex",
-        alignItems: "center",
-        gap: contentGap,
-        width: "100%",
-        maxWidth,
-        boxSizing: "border-box" as const,
-      }
-    : {
-        position: "relative" as const,
-        borderRadius: 20,
-        padding: cardPadding,
-        display: "flex",
-        alignItems: "center",
-        gap: contentGap,
-        width: "100%",
-        maxWidth,
-        background:
-          "linear-gradient(135deg, rgba(12,8,28,0.78) 0%, rgba(25,15,55,0.68) 100%)",
-        backdropFilter: "blur(24px)",
-        WebkitBackdropFilter: "blur(24px)",
-        border: "1px solid transparent",
-        boxSizing: "border-box" as const,
-        overflow: "hidden" as const,
-      };
+  const cardClass = `relative flex w-full items-center ${rowGap} ${cardPadding} ${cardMaxWidth} ${
+    isOverlay
+      ? ""
+      : "overflow-hidden rounded-[20px] border border-transparent bg-[linear-gradient(135deg,rgba(12,8,28,0.78)_0%,rgba(25,15,55,0.68)_100%)] backdrop-blur-[24px]"
+  }`;
+
+  const stateRow = `flex w-full items-center ${rowGap}`;
 
   return (
     <motion.div
@@ -89,7 +69,7 @@ export function NowPlayingWidget({
             }
       }
       transition={{ duration: 1.8, ease: "easeInOut" }}
-      style={cardStyle}
+      className={cardClass}
     >
       {/* Blurred album-art background — layers 1 & 2 (absolute, behind foreground) */}
       {!isOverlay && (
@@ -99,10 +79,8 @@ export function NowPlayingWidget({
         />
       )}
 
-      {/* Foreground content at zIndex 2, above the blurred background layers */}
-      <div
-        style={{ position: "relative", zIndex: 2, width: "100%", minWidth: 0 }}
-      >
+      {/* Foreground content at z-[2], above the blurred background layers */}
+      <div className="relative z-[2] w-full min-w-0">
         <AnimatePresence mode="wait">
           {/* ── Loading skeleton ─────────────────────────────────────────── */}
           {isLoading && (
@@ -111,49 +89,14 @@ export function NowPlayingWidget({
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: contentGap,
-                width: "100%",
-              }}
+              className={stateRow}
             >
               <div
-                style={{
-                  width: discSize,
-                  height: discSize,
-                  borderRadius: "50%",
-                  background: "rgba(255,255,255,0.06)",
-                  flexShrink: 0,
-                  animation: "pulse 1.8s ease-in-out infinite",
-                }}
+                className={`${discClass} shrink-0 animate-pulse rounded-full bg-white/[0.06]`}
               />
-              <div
-                style={{
-                  flex: 1,
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 10,
-                }}
-              >
-                <div
-                  style={{
-                    height: 14,
-                    borderRadius: 7,
-                    background: "rgba(255,255,255,0.08)",
-                    width: "75%",
-                    animation: "pulse 1.8s ease-in-out infinite",
-                  }}
-                />
-                <div
-                  style={{
-                    height: 11,
-                    borderRadius: 6,
-                    background: "rgba(255,255,255,0.05)",
-                    width: "50%",
-                    animation: "pulse 1.8s ease-in-out infinite 0.3s",
-                  }}
-                />
+              <div className="flex flex-1 flex-col gap-2.5">
+                <div className="h-3.5 w-3/4 animate-pulse rounded-[7px] bg-white/[0.08]" />
+                <div className="h-[11px] w-1/2 animate-pulse rounded-md bg-white/5 [animation-delay:0.3s]" />
               </div>
             </motion.div>
           )}
@@ -165,24 +108,10 @@ export function NowPlayingWidget({
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: contentGap,
-                width: "100%",
-              }}
+              className={stateRow}
             >
               <div
-                style={{
-                  width: discSize,
-                  height: discSize,
-                  borderRadius: "50%",
-                  background: "linear-gradient(135deg, #3b0a0a, #1e293b)",
-                  flexShrink: 0,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
+                className={`${discClass} flex shrink-0 items-center justify-center rounded-full bg-[linear-gradient(135deg,#3b0a0a,#1e293b)]`}
               >
                 <svg
                   width="36"
@@ -199,23 +128,11 @@ export function NowPlayingWidget({
                   <line x1="12" y1="16" x2="12.01" y2="16" />
                 </svg>
               </div>
-              <div style={{ flex: 1 }}>
-                <p
-                  style={{
-                    color: "rgba(252,165,165,0.85)",
-                    fontSize: "0.8rem",
-                    margin: "0 0 4px",
-                  }}
-                >
+              <div className="flex-1">
+                <p className="mb-1 text-[0.8rem] text-[rgba(252,165,165,0.85)]">
                   Can't connect
                 </p>
-                <p
-                  style={{
-                    color: "rgba(100,116,139,0.8)",
-                    fontSize: "0.7rem",
-                    margin: 0,
-                  }}
-                >
+                <p className="text-[0.7rem] text-[rgba(100,116,139,0.8)]">
                   {error}
                 </p>
               </div>
@@ -229,24 +146,10 @@ export function NowPlayingWidget({
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: contentGap,
-                width: "100%",
-              }}
+              className={stateRow}
             >
               <div
-                style={{
-                  width: discSize,
-                  height: discSize,
-                  borderRadius: "50%",
-                  background: "linear-gradient(135deg, #1e3a8a, #0f172a)",
-                  flexShrink: 0,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
+                className={`${discClass} flex shrink-0 items-center justify-center rounded-full bg-[linear-gradient(135deg,#1e3a8a,#0f172a)]`}
               >
                 <svg
                   width="44"
@@ -258,23 +161,10 @@ export function NowPlayingWidget({
                 </svg>
               </div>
               <div>
-                <p
-                  style={{
-                    color: "rgba(255,255,255,0.55)",
-                    fontSize: "0.85rem",
-                    margin: "0 0 4px",
-                    fontWeight: 500,
-                  }}
-                >
+                <p className="mb-1 text-[0.85rem] font-medium text-white/55">
                   Nothing playing
                 </p>
-                <p
-                  style={{
-                    color: "rgba(100,116,139,0.7)",
-                    fontSize: "0.72rem",
-                    margin: 0,
-                  }}
-                >
+                <p className="text-[0.72rem] text-[rgba(100,116,139,0.7)]">
                   Waiting for scrobbles…
                 </p>
               </div>
@@ -288,15 +178,9 @@ export function NowPlayingWidget({
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: contentGap,
-                width: "100%",
-                minWidth: 0,
-              }}
+              className={`${stateRow} min-w-0`}
             >
-              <div style={{ flexShrink: 0 }}>
+              <div className="shrink-0">
                 <AlbumArt
                   artworkUrl={track.artworkUrl}
                   isPlaying={track.status === "playing"}
@@ -306,36 +190,20 @@ export function NowPlayingWidget({
                 />
               </div>
 
-              <div
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 6,
-                  minWidth: 0,
-                  flex: 1,
-                }}
-              >
+              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                 <TrackInfo
                   title={track.title}
                   artist={track.artist}
                   album={isCompact ? "" : track.album}
                   trackId={track.trackId}
                 />
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <div className="flex items-center gap-2">
                   <PlaybackStatusIndicator
                     status={track.status}
                     dominantColor={dominantColor}
                   />
                   {!isCompact && (
-                    <span
-                      style={{
-                        fontSize: "0.7rem",
-                        color: "rgba(148,163,184,0.65)",
-                        letterSpacing: "0.04em",
-                        textTransform: "uppercase",
-                        marginTop: 4
-                      }}
-                    >
+                    <span className="mt-1 text-[0.7rem] tracking-[0.04em] text-[rgba(148,163,184,0.65)] uppercase">
                       {STATUS_LABELS[track.status]}
                     </span>
                   )}

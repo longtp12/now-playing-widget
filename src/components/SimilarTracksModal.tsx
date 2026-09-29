@@ -53,130 +53,58 @@ export function SimilarTracksModal({
     <div
       role="presentation"
       onClick={onClose}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(0,0,0,0.6)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 100,
-        padding: 16,
-      }}
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4"
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={`Similar to ${song.title} — ${song.artist}`}
         onClick={(e) => e.stopPropagation()}
-        style={{
-          background: '#1a1a1a',
-          border: '1px solid #2a2a2a',
-          borderRadius: 12,
-          width: '100%',
-          maxWidth: 420,
-          maxHeight: '80vh',
-          overflow: 'hidden',
-          display: 'flex',
-          flexDirection: 'column',
-        }}
+        className="flex max-h-[80vh] w-full max-w-[420px] flex-col overflow-hidden rounded-xl border border-[#2a2a2a] bg-[#1a1a1a]"
       >
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '14px 16px',
-            borderBottom: '1px solid #262626',
-          }}
-        >
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 13, fontWeight: 700, color: '#fff' }}>Similar to {song.title}</div>
-            <div style={{ fontSize: 12, color: '#888' }}>{song.artist}</div>
+        <div className="flex items-center justify-between border-b border-[#262626] px-4 py-3.5">
+          <div className="min-w-0">
+            <div className="text-[13px] font-bold text-white">Similar to {song.title}</div>
+            <div className="text-xs text-[#888]">{song.artist}</div>
           </div>
           <button
             onClick={onClose}
             aria-label="Close"
-            style={{
-              background: 'transparent',
-              border: 'none',
-              color: '#888',
-              fontSize: 18,
-              cursor: 'pointer',
-              lineHeight: 1,
-              padding: '0 4px',
-              flexShrink: 0,
-            }}
+            className="shrink-0 cursor-pointer border-none bg-transparent px-1 text-lg leading-none text-[#888]"
           >
             ×
           </button>
         </div>
 
-        <div style={{ overflowY: 'auto', padding: 10 }}>
-          {isLoading && (
-            <div style={{ textAlign: 'center', color: '#666', fontSize: 12, padding: '20px 0' }}>Loading…</div>
-          )}
+        <div className="overflow-y-auto p-2.5">
+          {isLoading && <div className="py-5 text-center text-xs text-[#666]">Loading…</div>}
 
-          {!isLoading && error && (
-            <div style={{ textAlign: 'center', color: '#f87171', fontSize: 12, padding: '20px 0' }}>{error}</div>
-          )}
+          {!isLoading && error && <div className="py-5 text-center text-xs text-[#f87171]">{error}</div>}
 
           {!isLoading && !error && filtered.length === 0 && (
-            <div style={{ textAlign: 'center', color: '#555', fontSize: 12, padding: '20px 0' }}>
-              No similar tracks found.
-            </div>
+            <div className="py-5 text-center text-xs text-[#555]">No similar tracks found.</div>
           )}
 
           {!isLoading && !error && filtered.length > 0 && (
-            <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
               {filtered.map((track) => {
                 const key = songKey(track.title, track.artist);
                 const isResolving = resolvingKey === key;
+                const busy = resolvingKey !== null;
                 return (
                   <li key={key}>
                     <button
                       onClick={() => handleSelect(track)}
-                      disabled={resolvingKey !== null}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 10,
-                        width: '100%',
-                        background: 'transparent',
-                        border: '1px solid #262626',
-                        borderRadius: 8,
-                        padding: '8px 10px',
-                        cursor: resolvingKey !== null ? 'default' : 'pointer',
-                        textAlign: 'left',
-                        color: '#fff',
-                        opacity: resolvingKey !== null && !isResolving ? 0.4 : 1,
-                      }}
+                      disabled={busy}
+                      className={`flex w-full items-center gap-2.5 rounded-lg border border-[#262626] bg-transparent px-2.5 py-2 text-left text-white ${
+                        busy ? 'cursor-default' : 'cursor-pointer'
+                      } ${busy && !isResolving ? 'opacity-40' : 'opacity-100'}`}
                     >
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div
-                          style={{
-                            fontSize: 13,
-                            fontWeight: 600,
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          {track.title}
-                        </div>
-                        <div
-                          style={{
-                            fontSize: 12,
-                            color: '#888',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                          }}
-                        >
-                          {track.artist}
-                        </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[13px] font-semibold">{track.title}</div>
+                        <div className="truncate text-xs text-[#888]">{track.artist}</div>
                       </div>
-                      <span style={{ fontSize: 10, color: '#555', flexShrink: 0 }}>
+                      <span className="shrink-0 text-[10px] text-[#555]">
                         {isResolving ? 'Adding…' : matchLabel(track.match)}
                       </span>
                     </button>
@@ -186,9 +114,7 @@ export function SimilarTracksModal({
             </ul>
           )}
 
-          {addError && (
-            <div style={{ color: '#f87171', fontSize: 12, padding: '8px 4px 2px' }}>{addError}</div>
-          )}
+          {addError && <div className="px-1 pt-2 pb-0.5 text-xs text-[#f87171]">{addError}</div>}
         </div>
       </div>
     </div>

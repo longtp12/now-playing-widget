@@ -43,7 +43,7 @@ export function Tooltip({
       onFocus={show}
       onBlur={hide}
       onPointerDown={hide}
-      style={{ display: 'inline-flex' }}
+      className="inline-flex"
     >
       {React.cloneElement(children, { 'aria-describedby': pos ? id : undefined })}
       {createPortal(
@@ -58,38 +58,17 @@ export function Tooltip({
               exit={{ opacity: 0, y: 2, scale: 0.98 }}
               transition={{ duration: 0.12 }}
               style={{
-                position: 'fixed',
                 left: pos.x + shift,
                 top: pos.y - 8,
                 translateX: '-50%',
                 translateY: '-100%',
-                zIndex: 1000,
-                pointerEvents: 'none',
-                background: 'rgba(24,24,27,0.96)',
-                border: '1px solid rgba(255,255,255,0.12)',
-                borderRadius: 6,
-                boxShadow: '0 6px 20px rgba(0,0,0,0.45)',
-                color: '#e5e5e5',
-                fontSize: 11,
-                fontWeight: 500,
-                lineHeight: 1.3,
-                padding: '5px 8px',
-                whiteSpace: 'nowrap',
               }}
+              className="pointer-events-none fixed z-[1000] rounded-md border border-white/[0.12] bg-[#18181b]/[0.96] px-2 py-[5px] text-[11px] leading-[1.3] font-medium whitespace-nowrap text-[#e5e5e5] shadow-[0_6px_20px_rgba(0,0,0,0.45)]"
             >
               {label}
               <span
-                style={{
-                  position: 'absolute',
-                  left: `calc(50% - ${shift}px)`,
-                  bottom: -4,
-                  width: 6,
-                  height: 6,
-                  background: 'rgba(24,24,27,0.96)',
-                  borderRight: '1px solid rgba(255,255,255,0.12)',
-                  borderBottom: '1px solid rgba(255,255,255,0.12)',
-                  transform: 'translateX(-50%) rotate(45deg)',
-                }}
+                style={{ left: `calc(50% - ${shift}px)` }}
+                className="absolute -bottom-1 size-1.5 -translate-x-1/2 rotate-45 border-r border-b border-white/[0.12] bg-[#18181b]/[0.96]"
               />
             </motion.div>
           )}

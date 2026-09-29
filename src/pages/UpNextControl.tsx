@@ -37,27 +37,19 @@ import {
 } from 'lucide-react';
 import type { ItunesTrack, SetlistSong } from '../types/upnext';
 
-function ConnectionDot({ status }: { readonly status: 'connecting' | 'subscribed' | 'error' }) {
-  let color = '#ef4444';
-  if (status === 'subscribed') color = '#22c55e';
-  else if (status === 'connecting') color = '#eab308';
+const DOT_COLORS = {
+  subscribed: 'bg-[#22c55e] shadow-[0_0_6px_#22c55e]',
+  connecting: 'bg-[#eab308] shadow-[0_0_6px_#eab308]',
+  error: 'bg-[#ef4444] shadow-[0_0_6px_#ef4444]',
+} as const;
 
-  let label = 'Error';
-  if (status === 'subscribed') label = 'Connected';
-  else if (status === 'connecting') label = 'Connecting…';
+const DOT_LABELS = { subscribed: 'Connected', connecting: 'Connecting…', error: 'Error' } as const;
+
+function ConnectionDot({ status }: { readonly status: 'connecting' | 'subscribed' | 'error' }) {
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, color: '#aaa' }}>
-      <span
-        style={{
-          display: 'inline-block',
-          width: 8,
-          height: 8,
-          borderRadius: '50%',
-          background: color,
-          boxShadow: `0 0 6px ${color}`,
-        }}
-      />
-      {label}
+    <span className="inline-flex items-center gap-[5px] text-xs text-[#aaa]">
+      <span className={`inline-block size-2 rounded-full ${DOT_COLORS[status]}`} />
+      {DOT_LABELS[status]}
     </span>
   );
 }
@@ -83,15 +75,9 @@ function ArrowButton({
       onClick={onClick}
       disabled={disabled}
       aria-label={ARROW_TITLES[direction]}
-      className="flex size-10 shrink-0 items-center justify-center sm:size-[26px]"
-      style={{
-        background: 'transparent',
-        border: '1px solid rgba(255,255,255,0.12)',
-        borderRadius: 5,
-        color: disabled ? '#444' : '#aaa',
-        fontSize: 12,
-        cursor: disabled ? 'default' : 'pointer',
-      }}
+      className={`flex size-10 shrink-0 items-center justify-center rounded-[5px] border border-white/[0.12] bg-transparent text-xs sm:size-[26px] ${
+        disabled ? 'cursor-default text-[#444]' : 'cursor-pointer text-[#aaa]'
+      }`}
     >
       {direction === 'up' && <ChevronUp size={15} />}
       {direction === 'down' && <ChevronDown size={15} />}
@@ -101,19 +87,25 @@ function ArrowButton({
   );
 }
 
+// Full class strings per accent so Tailwind can generate them (no dynamic `bg-${color}` names).
+const ICON_ACCENTS = {
+  gold: 'border-[#eab308]/40 bg-[#eab308]/15 text-[#eab308]',
+  green: 'border-[#22c55e]/40 bg-[#22c55e]/15 text-[#22c55e]',
+} as const;
+
 /** Small icon button used for secret toggle and edit actions in each row. */
 function IconButton({
   onClick,
   title,
   active,
-  activeColor = '#eab308',
+  accent = 'gold',
   children,
 }: {
   onClick: () => void;
   title: string;
   active?: boolean;
-  /** Accent color used when `active` is true. Defaults to the "secret" gold. */
-  activeColor?: string;
+  /** Tint used when `active` is true. Defaults to the "secret" gold. */
+  accent?: keyof typeof ICON_ACCENTS;
   children: React.ReactNode;
 }) {
   return (
@@ -121,16 +113,9 @@ function IconButton({
     <button
       onClick={onClick}
       aria-label={title}
-      className="flex size-10 shrink-0 items-center justify-center sm:size-[26px]"
-      style={{
-        background: active ? `${activeColor}26` : 'transparent',
-        border: `1px solid ${active ? `${activeColor}66` : 'rgba(255,255,255,0.12)'}`,
-        borderRadius: 5,
-        color: active ? activeColor : '#888',
-        fontSize: 13,
-        cursor: 'pointer',
-        lineHeight: 1,
-      }}
+      className={`flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-[5px] border text-[13px] leading-none sm:size-[26px] ${
+        active ? ICON_ACCENTS[accent] : 'border-white/[0.12] bg-transparent text-[#888]'
+      }`}
     >
       {children}
     </button>
@@ -186,17 +171,10 @@ function ToolbarButton({
   );
 }
 
-const editInputStyle: React.CSSProperties = {
-  background: '#252525',
-  border: '1px solid #444',
-  borderRadius: 5,
-  color: '#fff',
-  fontSize: 12,
-  padding: '4px 6px',
-  width: '100%',
-  boxSizing: 'border-box',
-  outline: 'none',
-};
+const IMPORT_BTN = 'cursor-pointer rounded-md border-none px-3.5 py-1.5 text-xs font-semibold text-white';
+
+const EDIT_INPUT =
+  'box-border w-full rounded-[5px] border border-[#444] bg-[#252525] px-1.5 py-1 text-xs text-white outline-none';
 
 function SortableSongRow({
   song,
@@ -268,24 +246,21 @@ function SortableSongRow({
 
   const isSecret = song.isSecret ?? false;
 
-  const rowStyle: React.CSSProperties = {
-    display: 'flex',
-    alignItems: isEditing ? 'flex-start' : 'center',
-    background: isSecret ? '#141414' : '#1a1a1a',
-    borderRadius: 10,
-    border: isDragging ? '1px solid #555' : isSecret ? '1px solid #1f1f1f' : '1px solid #2a2a2a',
-    transform: CSS.Transform.toString(transform),
-    transition,
-    boxShadow: isDragging ? '0 8px 24px rgba(0,0,0,0.6)' : undefined,
-    scale: isDragging ? '1.02' : undefined,
-    zIndex: isDragging ? 10 : undefined,
-    position: 'relative',
-    opacity: isSecret ? 0.6 : 1,
-  };
+  let rowBorder = 'border-[#2a2a2a]';
+  if (isDragging) rowBorder = 'border-[#555]';
+  else if (isSecret) rowBorder = 'border-[#1f1f1f]';
+
+  const rowClass = [
+    'relative flex gap-1.5 rounded-[10px] border px-2 py-2.5 sm:gap-2.5 sm:px-3 sm:py-2.5',
+    isEditing ? 'items-start' : 'items-center',
+    isSecret ? 'bg-[#141414] opacity-60' : 'bg-[#1a1a1a]',
+    rowBorder,
+    isDragging ? 'z-10 scale-[1.02] shadow-[0_8px_24px_rgba(0,0,0,0.6)]' : '',
+  ].join(' ');
 
   // Pre-compute border color for the YouTube video ID input to avoid nested ternaries in JSX
-  const videoBorderColor =
-    song.youtubeVideoId !== undefined && isValidVideoId(editVideoId) ? '#333' : '#7f1d1d';
+  const videoBorderClass =
+    song.youtubeVideoId !== undefined && isValidVideoId(editVideoId) ? 'border-[#333]' : 'border-[#7f1d1d]';
 
   function handleVideoIdBlur() {
     const parsed = parseVideoId(editVideoId);
@@ -314,45 +289,24 @@ function SortableSongRow({
   }
 
   return (
-    <li ref={setNodeRef} className="gap-1.5 px-2 py-2.5 sm:gap-2.5 sm:px-3 sm:py-2.5" style={rowStyle}>
+    <li
+      ref={setNodeRef}
+      className={rowClass}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+    >
       {/* Drag handle */}
       <span
         {...attributes}
         {...listeners}
-        className="px-0.5 sm:px-1"
-        style={{
-          cursor: 'grab',
-          color: '#444',
-          fontSize: 16,
-          lineHeight: 1,
-          flexShrink: 0,
-          display: 'flex',
-          alignItems: 'center',
-          paddingTop: 2,
-          paddingBottom: 2,
-          borderRadius: 4,
-          touchAction: 'none',
-          alignSelf: 'center',
-        }}
+        className="flex shrink-0 cursor-grab touch-none items-center self-center rounded-[4px] px-0.5 py-0.5 text-base leading-none text-[#444] hover:text-[#888] sm:px-1"
         aria-label="Drag to reorder"
-        onMouseEnter={(e) => (e.currentTarget.style.color = '#888')}
-        onMouseLeave={(e) => (e.currentTarget.style.color = '#444')}
       >
         ⠿
       </span>
 
       {/* Position label */}
       <span
-        className="min-w-[13px] sm:min-w-[22px]"
-        style={{
-          fontSize: 10,
-          color: '#555',
-          fontWeight: 600,
-          letterSpacing: '0.05em',
-          textTransform: 'uppercase',
-          flexShrink: 0,
-          alignSelf: 'center',
-        }}
+        className="min-w-[13px] shrink-0 self-center text-[10px] font-semibold tracking-[0.05em] text-[#555] uppercase sm:min-w-[22px]"
       >
         {idx + 1}
       </span>
@@ -363,120 +317,84 @@ function SortableSongRow({
           <img
             src={editArtUrl.trim()}
             alt=""
-            className="size-9 sm:size-10"
-            style={{ borderRadius: 6, objectFit: 'cover', flexShrink: 0, alignSelf: 'center' }}
+            className="size-9 shrink-0 self-center rounded-md object-cover sm:size-10"
             onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
           />
         ) : (
-          <div className="size-9 sm:size-10" style={{ borderRadius: 6, background: '#2a2a2a', flexShrink: 0, alignSelf: 'center' }} />
+          <div className="size-9 shrink-0 self-center rounded-md bg-[#2a2a2a] sm:size-10" />
         ))
       ) : (
         song.artUrl ? (
           <img
             src={song.artUrl}
             alt=""
-            className="size-9 sm:size-10"
-            style={{ borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
+            className="size-9 shrink-0 rounded-md object-cover sm:size-10"
           />
         ) : (
-          <div className="size-9 sm:size-10" style={{ borderRadius: 6, background: '#2a2a2a', flexShrink: 0 }} />
+          <div className="size-9 shrink-0 rounded-md bg-[#2a2a2a] sm:size-10" />
         )
       )}
 
       {/* Title / Artist — static display or inline edit fields */}
       {isEditing ? (
-        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
+        <div className="flex min-w-0 flex-1 flex-col gap-[5px]">
           <input
             value={editTitle}
             onChange={(e) => setEditTitle(e.target.value)}
             placeholder="Title"
-            style={editInputStyle}
+            className={EDIT_INPUT}
             aria-label="Song title"
           />
           <input
             value={editArtist}
             onChange={(e) => setEditArtist(e.target.value)}
             placeholder="Artist"
-            style={editInputStyle}
+            className={EDIT_INPUT}
             aria-label="Artist"
           />
           <input
             value={editAlbum}
             onChange={(e) => setEditAlbum(e.target.value)}
             placeholder="Album (optional)"
-            style={editInputStyle}
+            className={EDIT_INPUT}
             aria-label="Album"
           />
           <input
             value={editArtUrl}
             onChange={(e) => setEditArtUrl(e.target.value)}
             placeholder="Art URL (optional)"
-            style={editInputStyle}
+            className={EDIT_INPUT}
             aria-label="Art URL"
           />
           {saveError && (
-            <span style={{ fontSize: 11, color: '#ef4444' }}>{saveError}</span>
+            <span className="text-[11px] text-[#ef4444]">{saveError}</span>
           )}
-          <div style={{ display: 'flex', gap: 6, marginTop: 2 }}>
+          <div className="mt-0.5 flex gap-1.5">
             <button
               onClick={handleSave}
-              style={{
-                background: '#2563eb',
-                border: 'none',
-                borderRadius: 5,
-                color: '#fff',
-                fontSize: 12,
-                padding: '4px 12px',
-                cursor: 'pointer',
-                fontWeight: 600,
-              }}
+              className="cursor-pointer rounded-[5px] border-none bg-[#2563eb] px-3 py-1 text-xs font-semibold text-white"
             >
               Save
             </button>
             <button
               onClick={onCancelEdit}
-              style={{
-                background: 'transparent',
-                border: '1px solid #444',
-                borderRadius: 5,
-                color: '#888',
-                fontSize: 12,
-                padding: '4px 12px',
-                cursor: 'pointer',
-              }}
+              className="cursor-pointer rounded-[5px] border border-[#444] bg-transparent px-3 py-1 text-xs text-[#888]"
             >
               Cancel
             </button>
           </div>
         </div>
       ) : (
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-            <div
-              style={{
-                fontSize: 13,
-                fontWeight: 600,
-                color: '#fff',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
-            >
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-[5px]">
+            <div className="truncate text-[13px] font-semibold text-white">
               {song.title}
             </div>
             {isSecret && (
-              <span className="hidden sm:inline" style={{ fontSize: 10, color: '#eab308', fontWeight: 600, flexShrink: 0 }}>🔒 Secret</span>
+              <span className="hidden shrink-0 text-[10px] font-semibold text-[#eab308] sm:inline">🔒 Secret</span>
             )}
           </div>
-          <div
-            style={{
-              fontSize: 12,
-              color: '#888',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-          >
+          <div className="truncate text-xs text-[#888]">
             {song.artist}
           </div>
 
@@ -484,59 +402,35 @@ function SortableSongRow({
           <div className="hidden sm:block">
             {song.youtubeVideoId === null ? (
               // Explicitly skipped — show dimmed label + un-skip option
-              <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 4 }}>
-                <span style={{ fontSize: 10, color: '#555', fontStyle: 'italic' }}>▶ skipped</span>
+              <div className="mt-1 flex items-center gap-[5px]">
+                <span className="text-[10px] text-[#555] italic">▶ skipped</span>
                 <button
                   onClick={onSkipVideo}
                   title="Un-skip (reset to needs attention)"
-                  style={{
-                    background: 'transparent',
-                    border: '1px solid #333',
-                    borderRadius: 4,
-                    color: '#555',
-                    fontSize: 10,
-                    padding: '1px 6px',
-                    cursor: 'pointer',
-                  }}
+                  className="cursor-pointer rounded-[4px] border border-[#333] bg-transparent px-1.5 py-px text-[10px] text-[#555]"
                 >
                   ↩ un-skip
                 </button>
               </div>
             ) : (
               // undefined or string — show the editable input + skip + retry
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+              <div className="mt-1 flex items-center gap-1">
                 <input
                   value={editVideoId}
                   onChange={(e) => setEditVideoId(e.target.value)}
                   onBlur={handleVideoIdBlur}
                   placeholder="YouTube ID or URL"
                   title="Paste a YouTube video ID or URL (e.g. dQw4w9WgXcQ)"
-                  style={{
-                    background: song.youtubeVideoId === undefined ? 'rgba(239,68,68,0.08)' : '#252525',
-                    border: `1px solid ${videoBorderColor}`,
-                    borderRadius: 4,
-                    color: song.youtubeVideoId === undefined ? '#fca5a5' : '#aaa',
-                    fontSize: 10,
-                    padding: '2px 5px',
-                    width: 110,
-                    boxSizing: 'border-box',
-                    outline: 'none',
-                    fontFamily: 'monospace',
-                  }}
+                  className={`box-border w-[110px] rounded-[4px] border px-[5px] py-0.5 font-mono text-[10px] outline-none ${videoBorderClass} ${
+                    song.youtubeVideoId === undefined
+                      ? 'bg-[rgba(239,68,68,0.08)] text-[#fca5a5]'
+                      : 'bg-[#252525] text-[#aaa]'
+                  }`}
                 />
                 <button
                   onClick={onSkipVideo}
                   title="Skip — exclude this song from the playlist"
-                  style={{
-                    background: 'transparent',
-                    border: '1px solid #333',
-                    borderRadius: 4,
-                    color: '#555',
-                    fontSize: 10,
-                    padding: '1px 6px',
-                    cursor: 'pointer',
-                    flexShrink: 0,
-                  }}
+                  className="shrink-0 cursor-pointer rounded-[4px] border border-[#333] bg-transparent px-1.5 py-px text-[10px] text-[#555]"
                 >
                   Skip
                 </button>
@@ -581,23 +475,14 @@ function SortableSongRow({
           <Tooltip label="Remove from set list">
             <button
               onClick={onRemove}
-              className="flex size-10 shrink-0 items-center justify-center sm:size-[26px]"
-              style={{
-                background: 'transparent',
-                border: '1px solid rgba(255,255,255,0.12)',
-                borderRadius: 5,
-                color: '#888',
-                cursor: 'pointer',
-              }}
-              onMouseEnter={(e) => (e.currentTarget.style.color = '#ef4444')}
-              onMouseLeave={(e) => (e.currentTarget.style.color = '#888')}
+              className="flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-[5px] border border-white/[0.12] bg-transparent text-[#888] hover:text-[#ef4444] sm:size-[26px]"
               aria-label="Remove from set list"
             >
               <X size={15} />
             </button>
           </Tooltip>
           {/* Done — logs to history, then removes from the active set list */}
-          <IconButton onClick={onDone} title="Done — mark as played and log to history" active={isDone} activeColor="#22c55e">
+          <IconButton onClick={onDone} title="Done — mark as played and log to history" active={isDone} accent="green">
             <Check size={15} />
           </IconButton>
           {/* Overflow menu — mobile only — holds the actions hidden above */}
@@ -619,16 +504,7 @@ function SortableSongRow({
         </div>
       )}
       {doneError && (
-        <div
-          style={{
-            position: 'absolute',
-            left: 12,
-            right: 12,
-            bottom: -18,
-            fontSize: 11,
-            color: '#f87171',
-          }}
-        >
+        <div className="absolute right-3 -bottom-[18px] left-3 text-[11px] text-[#f87171]">
           {doneError}
         </div>
       )}
@@ -835,38 +711,24 @@ export function UpNextControl() {
   };
 
   return (
-    <div
-      className="p-4 sm:p-6 md:p-8"
-      style={{
-        minHeight: '100vh',
-        background: '#111',
-        color: '#fff',
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        boxSizing: 'border-box',
-      }}
-    >
+    <div className="box-border min-h-screen bg-[#111] p-4 text-white sm:p-6 md:p-8">
       {/* overscroll-behavior (iOS Safari 16+) suppresses the rubber-band bounce itself;
           the dark background is a fallback so any residual/older-iOS bounce shows dark
           instead of the browser's default white. */}
       <style>{`html, body { width: 100%; height: 100%; background: #111; overscroll-behavior: none; }`}</style>
       {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-        <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>Set List Control Panel</h1>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+      <div className="mb-1.5 flex items-center justify-between">
+        <h1 className="m-0 text-xl font-bold">Set List Control Panel</h1>
+        <div className="flex items-center gap-2.5">
           <ConnectionDot status={connectionStatus} />
           <Tooltip label="Refresh set list">
             <button
               onClick={handleRefresh}
               disabled={refreshing}
               aria-label="Refresh set list"
-              className="flex size-9 shrink-0 items-center justify-center sm:size-[26px]"
-              style={{
-                background: 'transparent',
-                border: '1px solid rgba(255,255,255,0.12)',
-                borderRadius: 5,
-                color: '#aaa',
-                cursor: refreshing ? 'default' : 'pointer',
-              }}
+              className={`flex size-9 shrink-0 items-center justify-center rounded-[5px] border border-white/[0.12] bg-transparent text-[#aaa] sm:size-[26px] ${
+                refreshing ? 'cursor-default' : 'cursor-pointer'
+              }`}
             >
               <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
             </button>
@@ -875,14 +737,14 @@ export function UpNextControl() {
       </div>
 
       {/* Helper note */}
-      <p style={{ margin: '0 0 22px', fontSize: 12, color: '#666', lineHeight: 1.5 }}>
-        This list always feeds the <strong style={{ color: '#888' }}>Up Next</strong> overlay.
-        It also feeds the <strong style={{ color: '#888' }}>Now Playing</strong> overlay when that
-        URL includes <code style={{ color: '#aaa' }}>?mode=setlist</code>.
+      <p className="mb-[22px] text-xs leading-normal text-[#666]">
+        This list always feeds the <strong className="text-[#888]">Up Next</strong> overlay.
+        It also feeds the <strong className="text-[#888]">Now Playing</strong> overlay when that
+        URL includes <code className="text-[#aaa]">?mode=setlist</code>.
       </p>
 
       {/* Search input */}
-      <div style={{ position: 'relative', marginBottom: 6 }}>
+      <div className="relative mb-1.5">
         <input
           type="text"
           value={query}
@@ -892,37 +754,19 @@ export function UpNextControl() {
           autoCorrect="off"
           autoCapitalize="off"
           spellCheck={false}
-          style={{
-            width: '100%',
-            background: '#1e1e1e',
-            border: '1px solid #333',
-            borderRadius: 8,
-            color: '#fff',
-            fontSize: 16, // ≥16px prevents iOS Safari from auto-zooming the viewport
-            padding: '10px 12px',
-            boxSizing: 'border-box',
-            outline: 'none',
-          }}
+          // text-base = 16px: ≥16px prevents iOS Safari from auto-zooming the viewport
+          className="box-border w-full rounded-lg border border-[#333] bg-[#1e1e1e] px-3 py-2.5 text-base text-white outline-none"
         />
         {isLoading && (
-          <span
-            style={{
-              position: 'absolute',
-              right: 12,
-              top: '50%',
-              transform: 'translateY(-50%)',
-              fontSize: 12,
-              color: '#666',
-            }}
-          >
+          <span className="absolute top-1/2 right-3 -translate-y-1/2 text-xs text-[#666]">
             Searching…
           </span>
         )}
       </div>
 
       {/* Storefront select */}
-      <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6, marginBottom: 8 }}>
-        <label htmlFor="search-store" style={{ fontSize: 11, color: '#666' }}>
+      <div className="mb-2 flex items-center justify-end gap-1.5">
+        <label htmlFor="search-store" className="text-[11px] text-[#666]">
           Storefront
         </label>
         <select
@@ -930,15 +774,7 @@ export function UpNextControl() {
           value={searchStore}
           onChange={(e) => setSearchStore(e.target.value as SearchStore)}
           title="Search results come from the UK store by default. If a Japanese track isn't found by its English title, switch to the JP store and search its native title instead."
-          style={{
-            fontSize: 11,
-            padding: '4px 8px',
-            borderRadius: 6,
-            border: '1px solid #333',
-            background: '#1e1e1e',
-            color: '#ccc',
-            cursor: 'pointer',
-          }}
+          className="cursor-pointer rounded-md border border-[#333] bg-[#1e1e1e] px-2 py-1 text-[11px] text-[#ccc]"
         >
           {STOREFRONTS.map((s) => (
             <option key={s.code} value={s.code}>
@@ -950,72 +786,29 @@ export function UpNextControl() {
 
       {/* Inline search error */}
       {error && (
-        <div style={{ fontSize: 12, color: '#ef4444', marginBottom: 8 }}>{error}</div>
+        <div className="mb-2 text-xs text-[#ef4444]">{error}</div>
       )}
 
       {/* Search results dropdown */}
       {results.length > 0 && (
-        <ul
-          style={{
-            listStyle: 'none',
-            margin: '0 0 20px',
-            padding: 0,
-            background: '#1a1a1a',
-            borderRadius: 10,
-            border: '1px solid #2a2a2a',
-            overflow: 'hidden',
-          }}
-        >
+        <ul className="mb-5 overflow-hidden rounded-[10px] border border-[#2a2a2a] bg-[#1a1a1a]">
           {results.map((track) => (
             <li key={track.trackId}>
               <button
                 onClick={() => handleSelect(track)}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 12,
-                  width: '100%',
-                  background: 'transparent',
-                  border: 'none',
-                  borderBottom: '1px solid #222',
-                  padding: '10px 12px',
-                  cursor: 'pointer',
-                  textAlign: 'left',
-                  color: '#fff',
-                  touchAction: 'manipulation', // removes 300ms tap delay on mobile
-                }}
-                onMouseEnter={(e) => (e.currentTarget.style.background = '#252525')}
-                onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}>
+                // touch-manipulation removes the 300ms tap delay on mobile
+                className="flex w-full cursor-pointer touch-manipulation items-center gap-3 border-b border-[#222] bg-transparent px-3 py-2.5 text-left text-white hover:bg-[#252525]"
+              >
                 <img
                   src={track.artworkUrl100}
                   alt=""
-                  style={{ width: 40, height: 40, borderRadius: 5, objectFit: 'cover', flexShrink: 0 }}
+                  className="size-10 shrink-0 rounded-[5px] object-cover"
                 />
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div
-                    style={{
-                      fontSize: 13,
-                      fontWeight: 600,
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {track.trackName}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: 12,
-                      color: '#888',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {track.artistName}
-                  </div>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[13px] font-semibold">{track.trackName}</div>
+                  <div className="truncate text-xs text-[#888]">{track.artistName}</div>
                 </div>
-                <span style={{ fontSize: 11, color: '#555', flexShrink: 0 }}>+ Add</span>
+                <span className="shrink-0 text-[11px] text-[#555]">+ Add</span>
               </button>
             </li>
           ))}
@@ -1027,7 +820,7 @@ export function UpNextControl() {
         ref={fileInputRef}
         type="file"
         accept=".json"
-        style={{ display: 'none' }}
+        className="hidden"
         onChange={handleImportFileChange}
       />
 
@@ -1092,43 +885,26 @@ export function UpNextControl() {
 
       {/* Rediscover panel */}
       {rediscoverOpen && (
-        <div style={{ marginBottom: 14 }}>
+        <div className="mb-3.5">
           <RediscoverPanel currentSongs={songs} onAddSong={addSong} />
         </div>
       )}
 
       {/* Generated URL preview */}
       {generatedUrl && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+        <div className="mb-2.5 flex items-center gap-2">
           <a
             href={generatedUrl}
             target="_blank"
             rel="noopener noreferrer"
-            style={{
-              fontSize: 11,
-              color: '#f87171',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-              flex: 1,
-              minWidth: 0,
-            }}
+            className="min-w-0 flex-1 truncate text-[11px] text-[#f87171]"
           >
             {generatedUrl}
           </a>
           <button
             onClick={() => setGeneratedUrl(null)}
             title="Clear link"
-            style={{
-              background: 'transparent',
-              border: 'none',
-              color: '#555',
-              fontSize: 14,
-              cursor: 'pointer',
-              flexShrink: 0,
-              padding: '0 2px',
-              lineHeight: 1,
-            }}
+            className="shrink-0 cursor-pointer border-none bg-transparent px-0.5 text-sm leading-none text-[#555]"
           >
             ×
           </button>
@@ -1137,50 +913,32 @@ export function UpNextControl() {
 
       {/* YouTube error / truncation notice */}
       {youtubeError && (
-        <div style={{ fontSize: 12, color: '#f87171', marginBottom: 8 }}>{youtubeError}</div>
+        <div className="mb-2 text-xs text-[#f87171]">{youtubeError}</div>
       )}
 
       {/* YouTube unresolved songs warning */}
       {youtubeFailed.length > 0 && (
-        <div
-          style={{
-            background: 'rgba(239,68,68,0.08)',
-            border: '1px solid rgba(239,68,68,0.25)',
-            borderRadius: 8,
-            padding: '10px 12px',
-            marginBottom: 12,
-            fontSize: 12,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-            <span style={{ color: '#f87171', fontWeight: 600 }}>
+        <div className="mb-3 rounded-lg border border-[rgba(239,68,68,0.25)] bg-[rgba(239,68,68,0.08)] px-3 py-2.5 text-xs">
+          <div className="mb-1.5 flex items-center justify-between">
+            <span className="font-semibold text-[#f87171]">
               These songs aren't in the playlist yet:
             </span>
             <button
               onClick={() => setYoutubeFailed([])}
               title="Dismiss"
-              style={{
-                background: 'transparent',
-                border: 'none',
-                color: '#7f3333',
-                fontSize: 16,
-                lineHeight: 1,
-                cursor: 'pointer',
-                padding: '0 2px',
-                flexShrink: 0,
-              }}
+              className="shrink-0 cursor-pointer border-none bg-transparent px-0.5 text-base leading-none text-[#7f3333]"
             >
               ×
             </button>
           </div>
-          <ul style={{ margin: 0, padding: '0 0 0 16px', color: '#aaa', lineHeight: 1.7 }}>
+          <ul className="pl-4 leading-[1.7] text-[#aaa]">
             {youtubeFailed.map((s) => (
               <li key={s.id}>
                 {s.title} — {s.artist}
               </li>
             ))}
           </ul>
-          <div style={{ color: '#666', marginTop: 6 }}>
+          <div className="mt-1.5 text-[#666]">
             Enter a YouTube ID or URL in each row, or click Skip to exclude them.
           </div>
         </div>
@@ -1188,66 +946,31 @@ export function UpNextControl() {
 
       {/* Import error */}
       {importError && (
-        <div style={{ fontSize: 12, color: '#ef4444', marginBottom: 10 }}>{importError}</div>
+        <div className="mb-2.5 text-xs text-[#ef4444]">{importError}</div>
       )}
 
       {/* Import confirmation prompt */}
       {pendingImport && (
-        <div
-          style={{
-            background: '#1a1a1a',
-            border: '1px solid #333',
-            borderRadius: 10,
-            padding: '14px 16px',
-            marginBottom: 14,
-            fontSize: 13,
-          }}
-        >
-          <div style={{ marginBottom: 12, color: '#ccc' }}>
-            Import <strong style={{ color: '#fff' }}>{pendingImport.count} song{pendingImport.count !== 1 ? 's' : ''}</strong> — what would you like to do?
+        <div className="mb-3.5 rounded-[10px] border border-[#333] bg-[#1a1a1a] px-4 py-3.5 text-[13px]">
+          <div className="mb-3 text-[#ccc]">
+            Import <strong className="text-white">{pendingImport.count} song{pendingImport.count !== 1 ? 's' : ''}</strong> — what would you like to do?
           </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <div className="flex flex-wrap gap-2">
             <button
               onClick={() => handleImportConfirm('overwrite')}
-              style={{
-                background: '#ef4444',
-                border: 'none',
-                borderRadius: 6,
-                color: '#fff',
-                fontSize: 12,
-                padding: '6px 14px',
-                cursor: 'pointer',
-                fontWeight: 600,
-              }}
+              className={`${IMPORT_BTN} bg-[#ef4444]`}
             >
               Overwrite current list
             </button>
             <button
               onClick={() => handleImportConfirm('add')}
-              style={{
-                background: '#22c55e',
-                border: 'none',
-                borderRadius: 6,
-                color: '#fff',
-                fontSize: 12,
-                padding: '6px 14px',
-                cursor: 'pointer',
-                fontWeight: 600,
-              }}
+              className={`${IMPORT_BTN} bg-[#22c55e]`}
             >
               Add to existing list
             </button>
             <button
               onClick={() => setPendingImport(null)}
-              style={{
-                background: 'transparent',
-                border: '1px solid #444',
-                borderRadius: 6,
-                color: '#888',
-                fontSize: 12,
-                padding: '6px 14px',
-                cursor: 'pointer',
-              }}
+              className="cursor-pointer rounded-md border border-[#444] bg-transparent px-3.5 py-1.5 text-xs text-[#888]"
             >
               Cancel
             </button>
@@ -1257,22 +980,13 @@ export function UpNextControl() {
 
       {/* Set list */}
       {songs.length === 0 ? (
-        <div
-          style={{
-            textAlign: 'center',
-            color: '#444',
-            fontSize: 13,
-            padding: '32px 0',
-            border: '1px dashed #2a2a2a',
-            borderRadius: 10,
-          }}
-        >
+        <div className="rounded-[10px] border border-dashed border-[#2a2a2a] py-8 text-center text-[13px] text-[#444]">
           Your set list is empty — search above to add songs.
         </div>
       ) : (
         <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
           <SortableContext items={songs.map((s) => s.id)} strategy={verticalListSortingStrategy}>
-            <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <ul className="flex flex-col gap-2">
               {songs.map((song, idx) => (
                 <SortableSongRow
                   key={song.id}

@@ -10,56 +10,31 @@ const WIDTH_MODE_OPTIONS: { value: StreamBannerWidthMode; label: string; hint: s
 
 // ── Connection status indicator ───────────────────────────────────────────────
 
+const DOT_COLORS = {
+  subscribed: 'bg-[#22c55e] shadow-[0_0_6px_#22c55e]',
+  connecting: 'bg-[#eab308] shadow-[0_0_6px_#eab308]',
+  error: 'bg-[#ef4444] shadow-[0_0_6px_#ef4444]',
+} as const;
+
+const DOT_LABELS = { subscribed: 'Connected', connecting: 'Connecting…', error: 'Error' } as const;
+
 function ConnectionDot({ status }: { readonly status: 'connecting' | 'subscribed' | 'error' }) {
-  let color = '#ef4444';
-  if (status === 'subscribed') color = '#22c55e';
-  else if (status === 'connecting') color = '#eab308';
-
-  let label = 'Error';
-  if (status === 'subscribed') label = 'Connected';
-  else if (status === 'connecting') label = 'Connecting…';
-
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, color: '#aaa' }}>
-      <span
-        style={{
-          display: 'inline-block',
-          width: 8,
-          height: 8,
-          borderRadius: '50%',
-          background: color,
-          boxShadow: `0 0 6px ${color}`,
-        }}
-      />
-      {label}
+    <span className="inline-flex items-center gap-[5px] text-xs text-[#aaa]">
+      <span className={`inline-block size-2 rounded-full ${DOT_COLORS[status]}`} />
+      {DOT_LABELS[status]}
     </span>
   );
 }
 
-// ── Shared input style ────────────────────────────────────────────────────────
+// ── Shared styles ─────────────────────────────────────────────────────────────
 
-const inputStyle: React.CSSProperties = {
-  background: '#1a1a1a',
-  border: '1px solid #444',
-  borderRadius: 6,
-  color: '#fff',
-  fontSize: 13,
-  padding: '7px 10px',
-  width: '100%',
-  boxSizing: 'border-box',
-  outline: 'none',
-};
+const INPUT =
+  'box-border w-full rounded-md border border-[#444] bg-[#1a1a1a] px-2.5 py-[7px] text-[13px] text-white outline-none';
 
-const sectionLabel: React.CSSProperties = {
-  display: 'block',
-  fontSize: 11,
-  color: '#888',
-  marginBottom: 4,
-  textTransform: 'uppercase',
-  letterSpacing: '0.06em',
-};
+const SECTION_LABEL = 'mb-1 block text-[11px] tracking-[0.06em] text-[#888] uppercase';
 
-const fieldWrap: React.CSSProperties = { marginBottom: 14 };
+const FIELD_WRAP = 'mb-3.5';
 
 // ── Control panel ─────────────────────────────────────────────────────────────
 
@@ -103,63 +78,45 @@ export function StreamBannerControl() {
   }
 
   return (
-    <div
-      style={{
-        minHeight: '100vh',
-        background: '#111',
-        color: '#fff',
-        padding: 28,
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-      }}
-    >
+    <div className="min-h-screen bg-[#111] p-7 text-white">
       <style>{`html, body { width: 100%; height: 100%; }`}</style>
       {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24 }}>
-        <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>Stream Banner</h1>
+      <div className="mb-6 flex items-center justify-between">
+        <h1 className="m-0 text-lg font-bold">Stream Banner</h1>
         <ConnectionDot status={connectionStatus} />
       </div>
 
       {/* Stream Name */}
-      <div style={fieldWrap}>
-        <label htmlFor="sb-name" style={sectionLabel}>Stream Name</label>
+      <div className={FIELD_WRAP}>
+        <label htmlFor="sb-name" className={SECTION_LABEL}>Stream Name</label>
         <input
           id="sb-name"
           type="text"
           placeholder="Leave empty to show 'LIVE'"
           value={streamNameInput}
           onChange={(e) => setStreamNameInput(e.target.value)}
-          style={inputStyle}
+          className={INPUT}
         />
       </div>
 
       {/* Background Image URL + live preview */}
-      <div style={fieldWrap}>
-        <label htmlFor="sb-bg" style={sectionLabel}>Background Image URL</label>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+      <div className={FIELD_WRAP}>
+        <label htmlFor="sb-bg" className={SECTION_LABEL}>Background Image URL</label>
+        <div className="flex items-start gap-2.5">
           <input
             id="sb-bg"
             type="text"
             placeholder="https://…"
             value={backgroundUrlInput}
             onChange={(e) => setBackgroundUrlInput(e.target.value)}
-            style={{ ...inputStyle, flex: 1 }}
+            className={`${INPUT} flex-1`}
           />
-          <div
-            style={{
-              flexShrink: 0,
-              width: 44,
-              height: 44,
-              borderRadius: 8,
-              overflow: 'hidden',
-              background: 'rgba(255,255,255,0.06)',
-              border: '1px solid rgba(255,255,255,0.12)',
-            }}
-          >
+          <div className="size-11 shrink-0 overflow-hidden rounded-lg border border-white/[0.12] bg-white/[0.06]">
             {backgroundUrlInput && (
               <img
                 src={backgroundUrlInput}
                 alt="Background preview"
-                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                className="block size-full object-cover"
               />
             )}
           </div>
@@ -167,9 +124,9 @@ export function StreamBannerControl() {
       </div>
 
       {/* Width Mode */}
-      <div style={fieldWrap}>
-        <span style={sectionLabel}>Width Mode</span>
-        <div style={{ display: 'flex', gap: 6 }}>
+      <div className={FIELD_WRAP}>
+        <span className={SECTION_LABEL}>Width Mode</span>
+        <div className="flex gap-1.5">
           {WIDTH_MODE_OPTIONS.map((opt) => {
             const active = widthModeInput === opt.value;
             return (
@@ -178,33 +135,27 @@ export function StreamBannerControl() {
                 type="button"
                 onClick={() => setWidthModeInput(opt.value)}
                 title={opt.hint}
-                style={{
-                  flex: 1,
-                  padding: '8px 6px',
-                  borderRadius: 6,
-                  border: active ? '1px solid #16a34a' : '1px solid #444',
-                  background: active ? 'rgba(22,163,74,0.15)' : '#1a1a1a',
-                  color: active ? '#4ade80' : '#aaa',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
+                className={`flex-1 cursor-pointer rounded-md border px-1.5 py-2 text-xs font-semibold ${
+                  active
+                    ? 'border-[#16a34a] bg-[rgba(22,163,74,0.15)] text-[#4ade80]'
+                    : 'border-[#444] bg-[#1a1a1a] text-[#aaa]'
+                }`}
               >
                 {opt.label}
               </button>
             );
           })}
         </div>
-        <p style={{ margin: '6px 0 0', fontSize: 11, color: '#666' }}>
+        <p className="mt-1.5 text-[11px] text-[#666]">
           {WIDTH_MODE_OPTIONS.find((o) => o.value === widthModeInput)?.hint}
         </p>
       </div>
 
       {/* Manual width + rows — only relevant in Manual mode */}
       {widthModeInput === 'manual' && (
-        <div style={{ display: 'flex', gap: 12, ...fieldWrap }}>
-          <div style={{ flex: 1 }}>
-            <label htmlFor="sb-width" style={sectionLabel}>Width (px)</label>
+        <div className={`flex gap-3 ${FIELD_WRAP}`}>
+          <div className="flex-1">
+            <label htmlFor="sb-width" className={SECTION_LABEL}>Width (px)</label>
             <input
               id="sb-width"
               type="number"
@@ -213,11 +164,11 @@ export function StreamBannerControl() {
               step={10}
               value={manualWidthInput}
               onChange={(e) => setManualWidthInput(Number(e.target.value) || 0)}
-              style={inputStyle}
+              className={INPUT}
             />
           </div>
-          <div style={{ flex: 1 }}>
-            <label htmlFor="sb-rows" style={sectionLabel}>Max Rows</label>
+          <div className="flex-1">
+            <label htmlFor="sb-rows" className={SECTION_LABEL}>Max Rows</label>
             <input
               id="sb-rows"
               type="number"
@@ -226,74 +177,37 @@ export function StreamBannerControl() {
               step={1}
               value={manualRowsInput}
               onChange={(e) => setManualRowsInput(Number(e.target.value) || 1)}
-              style={inputStyle}
+              className={INPUT}
             />
           </div>
         </div>
       )}
 
       {/* Action buttons */}
-      <div style={{ display: 'flex', gap: 10, marginTop: 6 }}>
+      <div className="mt-1.5 flex gap-2.5">
         <button
           onClick={handleSave}
-          style={{
-            flex: 1,
-            padding: '9px 0',
-            borderRadius: 6,
-            border: 'none',
-            background: '#16a34a',
-            color: '#fff',
-            fontSize: 14,
-            fontWeight: 600,
-            cursor: 'pointer',
-          }}
+          className="flex-1 cursor-pointer rounded-md border-none bg-[#16a34a] py-[9px] text-sm font-semibold text-white"
         >
           Save
         </button>
         <button
           onClick={handleClearName}
           title="Clears the stream name only — background image is left untouched"
-          style={{
-            padding: '9px 18px',
-            borderRadius: 6,
-            border: '1px solid #444',
-            background: 'transparent',
-            color: '#aaa',
-            fontSize: 14,
-            fontWeight: 600,
-            cursor: 'pointer',
-            whiteSpace: 'nowrap',
-          }}
+          className="cursor-pointer rounded-md border border-[#444] bg-transparent px-[18px] py-[9px] text-sm font-semibold whitespace-nowrap text-[#aaa]"
         >
           Clear stream name
         </button>
       </div>
 
       {/* Live preview of what's currently saved */}
-      <div
-        style={{
-          marginTop: 28,
-          padding: '12px 14px',
-          borderRadius: 8,
-          background: 'rgba(255,255,255,0.04)',
-          border: '1px solid rgba(255,255,255,0.08)',
-        }}
-      >
-        <p style={{ margin: '0 0 6px', fontSize: 11, color: '#666', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+      <div className="mt-7 rounded-lg border border-white/[0.08] bg-white/[0.04] px-3.5 py-3">
+        <p className="mb-1.5 text-[11px] tracking-[0.06em] text-[#666] uppercase">
           Live overlay
         </p>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span
-            style={{
-              width: 8,
-              height: 8,
-              borderRadius: '50%',
-              background: '#ef4444',
-              boxShadow: '0 0 6px rgba(239,68,68,0.8)',
-              flexShrink: 0,
-            }}
-          />
-          <span style={{ fontSize: 13, fontWeight: 700 }}>
+        <div className="flex items-center gap-2">
+          <span className="size-2 shrink-0 rounded-full bg-[#ef4444] shadow-[0_0_6px_rgba(239,68,68,0.8)]" />
+          <span className="text-[13px] font-bold">
             {banner.streamName?.trim() ? banner.streamName : 'LIVE'}
           </span>
         </div>

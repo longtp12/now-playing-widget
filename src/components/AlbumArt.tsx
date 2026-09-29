@@ -53,24 +53,14 @@ export function AlbumArt({ artworkUrl, isPlaying, trackId, dominantColor, size =
       {isPlaying && (
         <>
           <motion.div
-            className="absolute rounded-full"
-            style={{
-              width: blobSize,
-              height: blobSize,
-              background: glowColor,
-              filter: 'blur(20px)',
-            }}
+            className="absolute rounded-full blur-[20px]"
+            style={{ width: blobSize, height: blobSize, background: glowColor }}
             animate={{ scale: [1, 1.3, 1], opacity: [0.35, 0.55, 0.35] }}
             transition={{ duration: 3, repeat: Infinity, ease: 'easeInOut' }}
           />
           <motion.div
-            className="absolute rounded-full"
-            style={{
-              width: blobSizeLg,
-              height: blobSizeLg,
-              background: glowColor,
-              filter: 'blur(32px)',
-            }}
+            className="absolute rounded-full blur-[32px]"
+            style={{ width: blobSizeLg, height: blobSizeLg, background: glowColor }}
             animate={{ scale: [1.1, 1, 1.1], opacity: [0.15, 0.28, 0.15] }}
             transition={{ duration: 4.5, repeat: Infinity, ease: 'easeInOut', delay: 1.2 }}
           />
@@ -92,65 +82,27 @@ export function AlbumArt({ artworkUrl, isPlaying, trackId, dominantColor, size =
 
       {/* Vinyl disc */}
       <motion.div
+        className="relative shrink-0 rounded-full"
         style={{
           width: size,
           height: size,
-          borderRadius: '50%',
           rotate: rotation,
           boxShadow: `0 0 20px 3px ${glowColor}`,
-          flexShrink: 0,
-          position: 'relative',
         }}
       >
         {artworkUrl ? (
           <img
             src={artworkUrl}
             alt="Album artwork"
-            style={{
-              width: '100%',
-              height: '100%',
-              borderRadius: '50%',
-              objectFit: 'cover',
-              display: 'block',
-            }}
+            className="block size-full rounded-full object-cover"
           />
         ) : (
-          <div
-            style={{
-              width: '100%',
-              height: '100%',
-              borderRadius: '50%',
-              background: 'linear-gradient(135deg, #1e3a8a 0%, #0f172a 100%)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-
-          </div>
+          <div className="flex size-full items-center justify-center rounded-full bg-[linear-gradient(135deg,#1e3a8a_0%,#0f172a_100%)]" />
         )}
 
         {/* Vinyl center spindle */}
-        <div
-          style={{
-            position: 'absolute',
-            inset: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            pointerEvents: 'none',
-            borderRadius: '50%',
-          }}
-        >
-          <div
-            style={{
-              width: 14,
-              height: 14,
-              borderRadius: '50%',
-              background: '#0f0a1e',
-              border: '1px solid rgba(255,255,255,0.15)',
-            }}
-          />
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-full">
+          <div className="size-3.5 rounded-full border border-white/15 bg-[#0f0a1e]" />
         </div>
       </motion.div>
     </div>

@@ -9,7 +9,7 @@ function SpotlightIcon() {
       xmlns="http://www.w3.org/2000/svg"
       viewBox="0 0 24 24"
       fill="currentColor"
-      style={{ width: 14, height: 14, opacity: 0.7 }}
+      className="size-3.5 opacity-70"
     >
       <path
         fillRule="evenodd"
@@ -27,7 +27,7 @@ function AvatarPlaceholder() {
       xmlns="http://www.w3.org/2000/svg"
       viewBox="0 0 24 24"
       fill="currentColor"
-      style={{ width: 28, height: 28, color: 'rgba(255,255,255,0.25)' }}
+      className="size-7 text-white/25"
     >
       <path
         fillRule="evenodd"
@@ -47,13 +47,7 @@ export function GuestSpotlightOverlay() {
   return (
     <>
       <style>{`html, body { background: transparent !important; margin: 0; width: fit-content; height: fit-content; }`}</style>
-      <div
-        style={{
-          display: 'inline-flex',
-          padding: 0,
-          background: 'transparent',
-        }}
-      >
+      <div className="inline-flex bg-transparent p-0">
         <AnimatePresence>
           {isPopulated && (
             <motion.div
@@ -62,24 +56,11 @@ export function GuestSpotlightOverlay() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 8 }}
               transition={{ duration: 0.35, ease: 'easeInOut' }}
-              style={{
-                position: 'relative',
-                borderRadius: 14,
-                padding: '10px 14px 10px 10px',
-                display: 'flex',
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 12,
-                width: 300,
-                background: hasAvatar
-                  ? 'rgba(8,4,18,0.45)'
-                  : 'linear-gradient(135deg, rgba(10,6,24,0.72) 0%, rgba(20,12,44,0.62) 100%)',
-                backdropFilter: 'blur(20px)',
-                WebkitBackdropFilter: 'blur(20px)',
-                border: '1px solid rgba(255,255,255,0.08)',
-                boxSizing: 'border-box',
-                overflow: 'hidden',
-              }}
+              className={`relative flex w-[300px] flex-row items-center gap-3 overflow-hidden rounded-[14px] border border-white/[0.08] py-2.5 pr-3.5 pl-2.5 backdrop-blur-[20px] ${
+                hasAvatar
+                  ? 'bg-[rgba(8,4,18,0.45)]'
+                  : 'bg-[linear-gradient(135deg,rgba(10,6,24,0.72)_0%,rgba(20,12,44,0.62)_100%)]'
+              }`}
             >
               {/* Blurred avatar background — same treatment as Up Next's album art */}
               <BlurredArtBackground
@@ -89,26 +70,12 @@ export function GuestSpotlightOverlay() {
               />
 
               {/* Circular avatar thumbnail */}
-              <div
-                style={{
-                  position: 'relative',
-                  zIndex: 2,
-                  flexShrink: 0,
-                  width: 52,
-                  height: 52,
-                  borderRadius: '50%',
-                  overflow: 'hidden',
-                  background: 'rgba(255,255,255,0.06)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
+              <div className="relative z-[2] flex size-[52px] shrink-0 items-center justify-center overflow-hidden rounded-full bg-white/[0.06]">
                 {hasAvatar && guest.avatarUrl ? (
                   <img
                     src={guest.avatarUrl}
                     alt=""
-                    style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                    className="block size-full object-cover"
                   />
                 ) : (
                   <AvatarPlaceholder />
@@ -116,66 +83,21 @@ export function GuestSpotlightOverlay() {
               </div>
 
               {/* Text column */}
-              <div
-                style={{
-                  position: 'relative',
-                  zIndex: 2,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 3,
-                  minWidth: 0,
-                  flex: 1,
-                  overflow: 'hidden',
-                }}
-              >
+              <div className="relative z-[2] flex min-w-0 flex-1 flex-col gap-[3px] overflow-hidden">
                 {/* Label row */}
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 5,
-                    color: 'rgba(255,255,255,0.55)',
-                    fontSize: 10,
-                    fontWeight: 600,
-                    letterSpacing: '0.08em',
-                    textTransform: 'uppercase',
-                    fontFamily: 'system-ui, -apple-system, sans-serif',
-                  }}
-                >
+                <div className="flex items-center gap-[5px] text-[10px] font-semibold tracking-[0.08em] text-white/55 uppercase">
                   <SpotlightIcon />
                   Guest Spotlight
                 </div>
 
                 {/* Display name */}
-                <div
-                  style={{
-                    color: 'rgba(255,255,255,0.92)',
-                    fontSize: 13,
-                    fontWeight: 700,
-                    lineHeight: 1.3,
-                    fontFamily: 'system-ui, -apple-system, sans-serif',
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                  }}
-                >
+                <div className="truncate text-[13px] leading-[1.3] font-bold text-white/[0.92]">
                   {guest.displayName ?? ''}
                 </div>
 
                 {/* @handle */}
                 {guest.handle && (
-                  <div
-                    style={{
-                      color: 'rgba(255,255,255,0.60)',
-                      fontSize: 11,
-                      fontWeight: 500,
-                      lineHeight: 1.3,
-                      fontFamily: 'system-ui, -apple-system, sans-serif',
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                    }}
-                  >
+                  <div className="truncate text-[11px] leading-[1.3] font-medium text-white/60">
                     @{guest.handle}
                   </div>
                 )}

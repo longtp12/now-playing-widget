@@ -42,35 +42,17 @@ export function BlurredArtBackground({ artUrl, hasValidArt, dimmed = false }: Bl
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.5, ease: 'easeInOut' }}
-          style={{
-            position: 'absolute',
-            inset: 0,
-            zIndex: 0,
-            backgroundImage: `url(${artUrl})`,
-            backgroundSize: 'cover',
-            backgroundPosition: 'center',
-            // Scale up to keep blurred edges outside the overflow-hidden boundary
-            transform: 'scale(1.3)', // tune: 1.5–1.8
-            filter: dimmed
-              // ? 'blur(18px) brightness(0.6)'
-              ? 'blur(10px) brightness(0.75)'
-              : 'blur(10px) brightness(0.75)', // tune: blur 20–28px, brightness 0.7–0.85
-            willChange: 'transform',
-          }}
+          style={{ backgroundImage: `url(${artUrl})` }}
+          // Scale up to keep blurred edges outside the overflow-hidden boundary (tune: 1.5–1.8)
+          // tune: blur 20–28px, brightness 0.7–0.85
+          className={`absolute inset-0 z-0 scale-[1.3] bg-cover bg-center will-change-transform ${
+            dimmed ? 'blur-[10px] brightness-[0.75]' : 'blur-[10px] brightness-[0.75]'
+          }`}
         />
       </AnimatePresence>
 
       {/* Layer 2 — gradient overlay for text contrast at card edges */}
-      <div
-        style={{
-          position: 'absolute',
-          inset: 0,
-          zIndex: 1,
-          background:
-            'linear-gradient(90deg, rgba(0,0,0,0.50) 0%, rgba(0,0,0,0.30) 45%, rgba(0,0,0,0.50) 100%)',
-          pointerEvents: 'none',
-        }}
-      />
+      <div className="pointer-events-none absolute inset-0 z-[1] bg-[linear-gradient(90deg,rgba(0,0,0,0.50)_0%,rgba(0,0,0,0.30)_45%,rgba(0,0,0,0.50)_100%)]" />
     </>
   );
 }

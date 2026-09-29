@@ -19,18 +19,15 @@ import type { NowPlayingTrack } from "./hooks/useLastFmNowPlaying";
 /** Visual-variant param: ?style=default|compact|overlay */
 export type WidgetStyle = "default" | "compact" | "overlay";
 
+function pageClass(widgetStyle: WidgetStyle) {
+  return `flex items-center justify-center bg-transparent ${widgetStyle === "overlay" ? "p-0" : "p-6"}`;
+}
+
 // ── Now Playing: Last.fm mode (default) ─────────────────────────────────────
 function NowPlayingDefaultView({ widgetStyle }: { widgetStyle: WidgetStyle }) {
   const { track, isLoading, error } = useLastFmNowPlaying();
-  const pageStyle = {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    padding: widgetStyle === "overlay" ? "0" : "24px",
-    background: "transparent",
-  };
   return (
-    <div style={pageStyle}>
+    <div className={pageClass(widgetStyle)}>
       <NowPlayingWidget
         track={track}
         isLoading={isLoading}
@@ -61,15 +58,8 @@ function NowPlayingSetlistView({ widgetStyle }: { widgetStyle: WidgetStyle }) {
       }
     : null;
 
-  const pageStyle = {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    padding: widgetStyle === "overlay" ? "0" : "24px",
-    background: "transparent",
-  };
   return (
-    <div style={pageStyle}>
+    <div className={pageClass(widgetStyle)}>
       <NowPlayingWidget
         track={track}
         isLoading={false}
