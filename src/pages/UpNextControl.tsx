@@ -29,7 +29,7 @@ import { SimilarTracksModal } from '../components/SimilarTracksModal';
 import { RediscoverPanel } from '../components/RediscoverPanel';
 import { Tooltip } from '../components/Tooltip';
 import { RowOverflowMenu, RowMenuItem } from '../components/RowOverflowMenu';
-import { Check, Search, Eye, Lock, Pencil, ChevronUp, ChevronDown, ChevronsUp, X } from 'lucide-react';
+import { Check, Search, Eye, Lock, Pencil, ChevronUp, ChevronDown, ChevronsUp, X, RefreshCw } from 'lucide-react';
 import type { ItunesTrack, SetlistSong } from '../types/upnext';
 
 function ConnectionDot({ status }: { readonly status: 'connecting' | 'subscribed' | 'error' }) {
@@ -595,7 +595,19 @@ export function UpNextControl() {
 
   const [query, setQuery] = useState('');
   const [searchStore, setSearchStore] = useState<SearchStore>('gb');
-  const { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs, replaceSongs, toggleSecret, setAllSecret, updateSong, batchUpdateVideoIds } = useSetlistSongs();
+  const { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs, replaceSongs, toggleSecret, setAllSecret, updateSong, batchUpdateVideoIds, refresh } = useSetlistSongs();
+
+  // Manual refresh — iOS can leave the PWA's realtime websocket dead after backgrounding,
+  // otherwise requiring a full app restart to see changes made from another device.
+  const [refreshing, setRefreshing] = useState(false);
+  async function handleRefresh() {
+    setRefreshing(true);
+    try {
+      await refresh();
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   // Track which row (by song id) is currently open for inline editing.
   // Only one row can be in edit mode at a time.
@@ -788,7 +800,26 @@ export function UpNextControl() {
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
         <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>Set List Control Panel</h1>
-        <ConnectionDot status={connectionStatus} />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <ConnectionDot status={connectionStatus} />
+          <Tooltip label="Refresh set list">
+            <button
+              onClick={handleRefresh}
+              disabled={refreshing}
+              aria-label="Refresh set list"
+              className="flex size-9 shrink-0 items-center justify-center sm:size-[26px]"
+              style={{
+                background: 'transparent',
+                border: '1px solid rgba(255,255,255,0.12)',
+                borderRadius: 5,
+                color: '#aaa',
+                cursor: refreshing ? 'default' : 'pointer',
+              }}
+            >
+              <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
+            </button>
+          </Tooltip>
+        </div>
       </div>
 
       {/* Helper note */}

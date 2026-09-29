@@ -26,6 +26,12 @@ export interface UseSetlistSongsResult {
    * Avoids the stale-closure race that occurs when calling updateSong concurrently.
    */
   batchUpdateVideoIds: (resolved: { id: string; videoId: string }[]) => Promise<void>;
+  /**
+   * Re-fetches the list and recreates the realtime subscription. iOS backgrounds
+   * the PWA's websocket without always reconnecting it on resume, which otherwise
+   * requires a full app restart to see changes made from another device again.
+   */
+  refresh: () => Promise<void>;
 }
 
 /** UUID fallback for non-secure contexts (HTTP on mobile LAN, older Safari). */
@@ -42,27 +48,29 @@ function generateId(): string {
 export function useSetlistSongs(): UseSetlistSongsResult {
   const [songs, setSongs] = useState<SetlistSong[]>([]);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('connecting');
+  // Bumped by refresh() to force the realtime-subscription effect below to tear down
+  // and recreate the channel — iOS can leave the websocket dead after backgrounding.
+  const [reconnectTick, setReconnectTick] = useState(0);
+
+  const fetchSongs = useCallback(async () => {
+    const { data, error } = await supabase
+      .from('setlist_songs')
+      .select('songs')
+      .eq('id', 1)
+      .single();
+    if (error) { console.error('[useSetlistSongs] fetch failed:', error); return; }
+    if (data) setSongs(data.songs as SetlistSong[]);
+  }, []);
 
   // Fetch current songs on mount
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      const { data, error } = await supabase
-        .from('setlist_songs')
-        .select('songs')
-        .eq('id', 1)
-        .single();
-      if (cancelled) return;
-      if (error) { console.error('[useSetlistSongs] fetch failed:', error); return; }
-      if (data) setSongs(data.songs as SetlistSong[]);
-    })();
-    return () => { cancelled = true; };
-  }, []);
+    fetchSongs();
+  }, [fetchSongs]);
 
   // Subscribe to realtime so overlays update instantly when the control panel writes
   useEffect(() => {
     const channel = supabase
-      .channel('setlist_songs_realtime')
+      .channel(`setlist_songs_realtime_${reconnectTick}`)
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'setlist_songs' },
@@ -78,7 +86,13 @@ export function useSetlistSongs(): UseSetlistSongsResult {
       });
 
     return () => { supabase.removeChannel(channel); };
-  }, []);
+  }, [reconnectTick]);
+
+  const refresh = useCallback(async () => {
+    setConnectionStatus('connecting');
+    await fetchSongs();
+    setReconnectTick((t) => t + 1);
+  }, [fetchSongs]);
 
   /**
    * Write the full array back in one update — all mutations go through here.
@@ -185,5 +199,5 @@ export function useSetlistSongs(): UseSetlistSongsResult {
     await updateSongs(next);
   }, [songs, updateSongs]);
 
-  return { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs, replaceSongs, toggleSecret, setAllSecret, updateSong, batchUpdateVideoIds };
+  return { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs, replaceSongs, toggleSecret, setAllSecret, updateSong, batchUpdateVideoIds, refresh };
 }
