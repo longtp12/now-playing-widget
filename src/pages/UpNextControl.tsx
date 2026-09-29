@@ -781,7 +781,10 @@ export function UpNextControl() {
         boxSizing: 'border-box',
       }}
     >
-      <style>{`html, body { width: 100%; height: 100%; }`}</style>
+      {/* overscroll-behavior (iOS Safari 16+) suppresses the rubber-band bounce itself;
+          the dark background is a fallback so any residual/older-iOS bounce shows dark
+          instead of the browser's default white. */}
+      <style>{`html, body { width: 100%; height: 100%; background: #111; overscroll-behavior: none; }`}</style>
       {/* Header */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
         <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>Set List Control Panel</h1>
