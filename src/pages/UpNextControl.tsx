@@ -32,6 +32,13 @@ import { RowOverflowMenu, RowMenuItem } from '../components/RowOverflowMenu';
 import { Check, Search, Eye, Lock, Pencil, ChevronUp, ChevronDown, ChevronsUp, X, RefreshCw } from 'lucide-react';
 import type { ItunesTrack, SetlistSong } from '../types/upnext';
 
+/** True on localhost or a LAN dev-server address (e.g. testing over `vite --host` from a phone). */
+function isLocalHostname(hostname: string): boolean {
+  if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]') return true;
+  if (hostname.endsWith('.local')) return true;
+  return /^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)/.test(hostname);
+}
+
 function ConnectionDot({ status }: { readonly status: 'connecting' | 'subscribed' | 'error' }) {
   let color = '#ef4444';
   if (status === 'subscribed') color = '#22c55e';
@@ -584,10 +591,14 @@ function SortableSongRow({
 }
 
 export function UpNextControl() {
+  // Distinguishes a home-screen install made from the local dev server (or a LAN
+  // address used to test on a phone) from one made from the real deployed site,
+  // so the two icons don't get confused on the home screen.
+  const isDev = isLocalHostname(window.location.hostname);
   usePwaPageMeta({
-    manifestHref: '/manifest-up-next-control.json',
-    appleTouchIconHref: '/icons/up-next-control-180.png',
-    appTitle: 'Up Next',
+    manifestHref: isDev ? '/manifest-up-next-control-dev.json' : '/manifest-up-next-control.json',
+    appleTouchIconHref: isDev ? '/icons/up-next-control-dev-180.png' : '/icons/up-next-control-180.png',
+    appTitle: isDev ? 'Up Next Dev' : 'Up Next',
     themeColor: '#111111',
     serviceWorkerHref: '/sw-up-next-control.js',
     scope: '/up-next/control',
