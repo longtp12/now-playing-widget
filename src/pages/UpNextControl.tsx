@@ -18,6 +18,7 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useSetlistSongs } from '../hooks/useSetlistSongs';
+import { usePwaPageMeta } from '../hooks/usePwaPageMeta';
 import { useTrackSearch, type SearchStore } from '../hooks/useTrackSearch';
 import { useSongHistory } from '../hooks/useSongHistory';
 import { STOREFRONTS } from '../shared/storefronts';
@@ -583,6 +584,15 @@ function SortableSongRow({
 }
 
 export function UpNextControl() {
+  usePwaPageMeta({
+    manifestHref: '/manifest-up-next-control.json',
+    appleTouchIconHref: '/icons/up-next-control-180.png',
+    appTitle: 'Up Next',
+    themeColor: '#111111',
+    serviceWorkerHref: '/sw-up-next-control.js',
+    scope: '/up-next/control',
+  });
+
   const [query, setQuery] = useState('');
   const [searchStore, setSearchStore] = useState<SearchStore>('gb');
   const { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs, replaceSongs, toggleSecret, setAllSecret, updateSong, batchUpdateVideoIds } = useSetlistSongs();
