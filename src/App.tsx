@@ -1,5 +1,6 @@
 import { Routes, Route } from 'react-router-dom';
 import './App.css';
+import { RequireAuth } from './components/RequireAuth';
 import { NowPlayingWidget } from './components/NowPlayingWidget';
 import { useLastFmNowPlaying } from './hooks/useLastFmNowPlaying';
 import { useSetlistSongs } from './hooks/useSetlistSongs';
@@ -91,14 +92,14 @@ function App() {
     <Routes>
       <Route path="/" element={<NowPlayingPage />} />
       <Route path="/up-next" element={<UpNextOverlay />} />
-      <Route path="/up-next/control" element={<UpNextControl />} />
+      <Route path="/up-next/control" element={<RequireAuth><UpNextControl /></RequireAuth>} />
       <Route path="/queue-strip" element={<QueueStripOverlay />} />
       <Route path="/guest-spotlight" element={<GuestSpotlightOverlay />} />
-      <Route path="/guest-spotlight/control" element={<GuestSpotlightControl />} />
+      <Route path="/guest-spotlight/control" element={<RequireAuth><GuestSpotlightControl /></RequireAuth>} />
       <Route path="/countdown" element={<CountdownOverlay />} />
-      <Route path="/countdown/control" element={<CountdownControl />} />
+      <Route path="/countdown/control" element={<RequireAuth><CountdownControl /></RequireAuth>} />
       <Route path="/stream-banner" element={<StreamBannerOverlay />} />
-      <Route path="/stream-banner/control" element={<StreamBannerControl />} />
+      <Route path="/stream-banner/control" element={<RequireAuth><StreamBannerControl /></RequireAuth>} />
     </Routes>
   );
 }

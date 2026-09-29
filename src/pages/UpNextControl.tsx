@@ -29,19 +29,13 @@ import { SimilarTracksModal } from '../components/SimilarTracksModal';
 import { RediscoverPanel } from '../components/RediscoverPanel';
 import { GenerateSetlistPanel } from '../components/GenerateSetlistPanel';
 import { Tooltip } from '../components/Tooltip';
+import { isLocalHostname } from '../lib/isLocalHostname';
 import { RowOverflowMenu, RowMenuItem } from '../components/RowOverflowMenu';
 import {
   Check, Search, Eye, Lock, Pencil, ChevronUp, ChevronDown, ChevronsUp, X, RefreshCw,
   Download, Upload, ListVideo, Play, History, Sparkles,
 } from 'lucide-react';
 import type { ItunesTrack, SetlistSong } from '../types/upnext';
-
-/** True on localhost or a LAN dev-server address (e.g. testing over `vite --host` from a phone). */
-function isLocalHostname(hostname: string): boolean {
-  if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]') return true;
-  if (hostname.endsWith('.local')) return true;
-  return /^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)/.test(hostname);
-}
 
 function ConnectionDot({ status }: { readonly status: 'connecting' | 'subscribed' | 'error' }) {
   let color = '#ef4444';

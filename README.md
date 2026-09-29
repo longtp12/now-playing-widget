@@ -243,6 +243,22 @@ Click the 🔎 **Suggest similar** icon on any row while building a set list to 
 
 ---
 
+## Protecting the control panels
+
+On the deployed site, all four control pages (`/up-next/control`, `/guest-spotlight/control`, `/countdown/control`, `/stream-banner/control`) ask for a Google Authenticator code. A correct code sets a signed, HttpOnly session cookie that lasts 7 days (fixed from login, not sliding). `localhost` and LAN dev hosts skip the prompt. Overlay routes are never gated.
+
+**One-time setup**
+
+```bash
+npm run totp:setup
+```
+
+It prints a setup key to add to Google Authenticator ("Enter a setup key") plus two values, `TOTP_SECRET` and `SESSION_SECRET`. Add both under Vercel → Project Settings → Environment Variables and redeploy. They are server-only; never give them a `VITE_` prefix. If either is missing, login fails closed.
+
+**Recommended:** add a Vercel Firewall rate-limit rule on `/api/auth/login`. The built-in attempt throttle is per serverless instance, so it is only best-effort.
+
+**Limitation:** this gates the control *UI* only. The Supabase RLS policies still allow public writes with the anon key (see `supabase/schema.sql`), so it does not stop someone who calls Supabase directly.
+
 ## Guest Spotlight Feature
 
 Shows a TikTok creator card in OBS — styled to match the Up Next widget with a circular avatar, the creator's display name, and their @handle.
