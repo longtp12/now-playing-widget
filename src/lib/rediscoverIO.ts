@@ -8,7 +8,8 @@ export interface RediscoverEntry {
   lastPlayedAt: string;
 }
 
-function songKey(title: string, artist: string): string {
+/** Case-insensitive title+artist identity used to dedupe songs across sources. */
+export function songKey(title: string, artist: string): string {
   return `${title.trim().toLowerCase()}::${artist.trim().toLowerCase()}`;
 }
 
@@ -41,6 +42,47 @@ export function buildRediscoverList(
   return Array.from(mostRecent.values())
     .filter((e) => !currentKeys.has(songKey(e.title, e.artist)))
     .sort((a, b) => new Date(a.lastPlayedAt).getTime() - new Date(b.lastPlayedAt).getTime());
+}
+
+export type RediscoverSort = 'random' | 'oldest' | 'recent' | 'title' | 'artist';
+
+export const REDISCOVER_SORT_LABELS: Record<RediscoverSort, string> = {
+  random: 'Random',
+  oldest: 'Longest ago',
+  recent: 'Most recent',
+  title: 'Title A–Z',
+  artist: 'Artist A–Z',
+};
+
+/** Number of songs the Rediscover panel shows at a time. */
+export const REDISCOVER_PAGE_SIZE = 10;
+
+/**
+ * Assigns each entry a random rank. Sorting by rank gives a shuffled order that stays
+ * stable while the panel re-renders (or while entries are removed after being added to
+ * the set list), and only changes when a new rank map is drawn.
+ */
+export function drawRandomRanks(entries: RediscoverEntry[]): Map<string, number> {
+  return new Map(entries.map((e) => [songKey(e.title, e.artist), Math.random()]));
+}
+
+/** Returns a new array ordered by `sort`. `ranks` is only used for 'random'. */
+export function sortRediscoverList(
+  entries: RediscoverEntry[],
+  sort: RediscoverSort,
+  ranks: Map<string, number>,
+): RediscoverEntry[] {
+  const playedAt = (e: RediscoverEntry) => new Date(e.lastPlayedAt).getTime();
+  const rank = (e: RediscoverEntry) => ranks.get(songKey(e.title, e.artist)) ?? 0;
+  const byText = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' });
+  const sorted = [...entries];
+  switch (sort) {
+    case 'random': return sorted.sort((a, b) => rank(a) - rank(b));
+    case 'oldest': return sorted.sort((a, b) => playedAt(a) - playedAt(b));
+    case 'recent': return sorted.sort((a, b) => playedAt(b) - playedAt(a));
+    case 'title': return sorted.sort((a, b) => byText(a.title, b.title) || byText(a.artist, b.artist));
+    case 'artist': return sorted.sort((a, b) => byText(a.artist, b.artist) || byText(a.title, b.title));
+  }
 }
 
 /** Formats an ISO timestamp as a short relative string, e.g. "3 weeks ago". */

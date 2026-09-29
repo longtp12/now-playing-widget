@@ -1,12 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useSimilarTracks, type SimilarTrack } from '../hooks/useSimilarTracks';
-import { searchTracks } from '../hooks/useTrackSearch';
-import { upgradeArtUrl } from '../lib/setlistIO';
+import { songKey } from '../lib/rediscoverIO';
+import { resolveToSetlistSong } from '../lib/resolveSong';
 import type { SetlistSong } from '../types/upnext';
-
-function songKey(title: string, artist: string): string {
-  return `${title.trim().toLowerCase()}::${artist.trim().toLowerCase()}`;
-}
 
 function matchLabel(match: number): string {
   return `${Math.round(match * 100)}% match`;
@@ -43,23 +39,7 @@ export function SimilarTracksModal({
     setResolvingKey(key);
     setAddError(null);
     try {
-      let resolved: Omit<SetlistSong, 'id'>;
-      try {
-        const matches = await searchTracks(`${suggestion.title} ${suggestion.artist}`);
-        const top = matches[0];
-        resolved = top
-          ? {
-              title: top.trackName,
-              artist: top.artistName,
-              album: top.collectionName ?? '',
-              artUrl: upgradeArtUrl(top.artworkUrl100),
-              isSecret: false,
-            }
-          : { title: suggestion.title, artist: suggestion.artist, album: '', artUrl: null, isSecret: false };
-      } catch {
-        // iTunes resolution failed — fall back to the raw Last.fm suggestion, no artwork
-        resolved = { title: suggestion.title, artist: suggestion.artist, album: '', artUrl: null, isSecret: false };
-      }
+      const resolved = await resolveToSetlistSong(suggestion.title, suggestion.artist);
       await onAdd(resolved);
       onClose();
     } catch {

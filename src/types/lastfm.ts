@@ -66,3 +66,23 @@ export interface LastFmSimilarTracksResponse {
     '@attr': { artist: string; track: string };
   };
 }
+
+/** A single track entry from artist.gettoptracks */
+export interface LastFmTopTrack {
+  name: string;
+  artist: { name: string; mbid?: string; url?: string };
+  /** Play count as a numeric string. */
+  playcount?: string;
+  url?: string;
+  mbid?: string;
+  '@attr'?: { rank: string };
+}
+
+/** Successful JSON response from artist.gettoptracks */
+export interface LastFmTopTracksResponse {
+  toptracks: {
+    /** Absent (missing key) when the artist has no track data. */
+    track?: LastFmTopTrack | LastFmTopTrack[];
+    '@attr': { artist: string };
+  };
+}

@@ -27,9 +27,13 @@ import { parseVideoId, isValidVideoId, buildPlaylistUrl } from '../lib/youtubeUt
 import { upgradeArtUrl } from '../lib/setlistIO';
 import { SimilarTracksModal } from '../components/SimilarTracksModal';
 import { RediscoverPanel } from '../components/RediscoverPanel';
+import { GenerateSetlistPanel } from '../components/GenerateSetlistPanel';
 import { Tooltip } from '../components/Tooltip';
 import { RowOverflowMenu, RowMenuItem } from '../components/RowOverflowMenu';
-import { Check, Search, Eye, Lock, Pencil, ChevronUp, ChevronDown, ChevronsUp, X, RefreshCw } from 'lucide-react';
+import {
+  Check, Search, Eye, Lock, Pencil, ChevronUp, ChevronDown, ChevronsUp, X, RefreshCw,
+  Download, Upload, ListVideo, Play, History, Sparkles,
+} from 'lucide-react';
 import type { ItunesTrack, SetlistSong } from '../types/upnext';
 
 /** True on localhost or a LAN dev-server address (e.g. testing over `vite --host` from a phone). */
@@ -136,6 +140,54 @@ function IconButton({
     >
       {children}
     </button>
+    </Tooltip>
+  );
+}
+
+// Full class strings per accent so Tailwind can generate them (no dynamic `bg-${color}` names).
+const TOOLBAR_ACCENTS = {
+  gold: 'border-yellow-500/40 bg-yellow-500/15 text-yellow-500',
+  red: 'border-red-400/40 bg-red-400/15 text-red-400',
+  blue: 'border-blue-400/40 bg-blue-400/15 text-blue-400',
+  violet: 'border-violet-400/40 bg-violet-400/15 text-violet-400',
+} as const;
+
+/**
+ * Text + icon button for the toolbar. Shares the row buttons' look (lucide icon, 1px border,
+ * radius 5, tinted accent when active) but keeps a label since toolbar actions are less self-evident.
+ */
+function ToolbarButton({
+  icon,
+  label,
+  title,
+  onClick,
+  disabled,
+  active,
+  accent = 'gold',
+}: {
+  icon: React.ReactNode;
+  label: string;
+  title?: string;
+  onClick: () => void;
+  disabled?: boolean;
+  active?: boolean;
+  /** Tint used when `active` is true. */
+  accent?: keyof typeof TOOLBAR_ACCENTS;
+}) {
+  let tone = 'border-white/[0.12] bg-transparent text-[#aaa] cursor-pointer';
+  if (disabled) tone = 'border-white/[0.12] bg-transparent text-[#444] cursor-default';
+  else if (active) tone = `${TOOLBAR_ACCENTS[accent]} cursor-pointer`;
+  return (
+    <Tooltip label={title ?? label}>
+      <button
+        onClick={onClick}
+        disabled={disabled}
+        aria-label={title ?? label}
+        className={`flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-[5px] border px-3 text-xs whitespace-nowrap sm:h-[26px] ${tone}`}
+      >
+        {icon}
+        <span>{label}</span>
+      </button>
     </Tooltip>
   );
 }
@@ -629,6 +681,7 @@ export function UpNextControl() {
   const [doneIds, setDoneIds] = useState<Set<string>>(new Set());
   const [doneErrors, setDoneErrors] = useState<Record<string, string>>({});
   const [rediscoverOpen, setRediscoverOpen] = useState(false);
+  const [generateOpen, setGenerateOpen] = useState(false);
 
   /**
    * The entire history-logging mechanism: clicking Done on a song logs it,
@@ -769,15 +822,9 @@ export function UpNextControl() {
   const { results, isLoading, error } = useTrackSearch(query, searchStore);
   const allSecret = songs.length > 0 && songs.every((s) => s.isSecret ?? false);
 
-  function practiceButtonBg(): string {
-    if (generatedUrl) return 'rgba(239,68,68,0.25)';
-    if (resolving) return 'rgba(239,68,68,0.1)';
-    return 'rgba(239,68,68,0.15)';
-  }
-
   function practiceButtonLabel(): string {
-    if (!resolving && generatedUrl) return '▶ Practice on YouTube';
-    if (!resolving) return '🔗 Generate YouTube Link';
+    if (!resolving && generatedUrl) return 'Practice on YouTube';
+    if (!resolving) return 'Generate YouTube Link';
     if (resolveProgress) return `Matching ${resolveProgress.done} of ${resolveProgress.total} songs…`;
     return 'Matching…';
   }
@@ -992,89 +1039,62 @@ export function UpNextControl() {
 
       {/* Export / Import toolbar — wraps to multiple lines instead of forcing horizontal page scroll */}
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <button
+        <ToolbarButton
+          icon={<Download size={14} />}
+          label="Export"
+          title="Download the set list as a JSON file"
           onClick={() => exportSetlist(songs)}
-          style={{
-            background: 'transparent',
-            border: '1px solid rgba(255,255,255,0.15)',
-            borderRadius: 6,
-            color: '#aaa',
-            fontSize: 12,
-            padding: '5px 12px',
-            cursor: 'pointer',
-          }}
-          onMouseEnter={(e) => (e.currentTarget.style.color = '#fff')}
-          onMouseLeave={(e) => (e.currentTarget.style.color = '#aaa')}
-        >
-          ↓ Export
-        </button>
-        <button
+        />
+        <ToolbarButton
+          icon={<Upload size={14} />}
+          label="Import"
+          title="Import a set list from a JSON file"
           onClick={() => { setImportError(null); fileInputRef.current?.click(); }}
-          style={{
-            background: 'transparent',
-            border: '1px solid rgba(255,255,255,0.15)',
-            borderRadius: 6,
-            color: '#aaa',
-            fontSize: 12,
-            padding: '5px 12px',
-            cursor: 'pointer',
-          }}
-          onMouseEnter={(e) => (e.currentTarget.style.color = '#fff')}
-          onMouseLeave={(e) => (e.currentTarget.style.color = '#aaa')}
-        >
-          ↑ Import
-        </button>
-        <button
+        />
+        <ToolbarButton
+          icon={allSecret ? <Eye size={14} /> : <Lock size={14} />}
+          label={allSecret ? 'Unhide All' : 'Secret All'}
+          title={allSecret ? 'Unhide all songs from the overlay' : 'Hide all songs from the overlay (secret)'}
           onClick={() => setAllSecret(!allSecret)}
           disabled={songs.length === 0}
-          title={allSecret ? 'Unhide all songs from the overlay' : 'Hide all songs from the overlay (secret)'}
-          style={{
-            background: allSecret ? 'rgba(234,179,8,0.15)' : 'transparent',
-            border: `1px solid ${allSecret ? 'rgba(234,179,8,0.4)' : 'rgba(255,255,255,0.15)'}`,
-            borderRadius: 6,
-            color: songs.length === 0 ? '#444' : allSecret ? '#eab308' : '#aaa',
-            fontSize: 12,
-            padding: '5px 12px',
-            cursor: songs.length === 0 ? 'default' : 'pointer',
-          }}
-        >
-          {allSecret ? '👁 Unhide All' : '🔒 Secret All'}
-        </button>
-        <button
-          onClick={generatedUrl ? handleOpenYoutube : handleGenerateLink}
-          disabled={resolving || songs.length === 0}
+          active={allSecret}
+          accent="gold"
+        />
+        <ToolbarButton
+          icon={generatedUrl ? <Play size={14} /> : <ListVideo size={14} />}
+          label={practiceButtonLabel()}
           title={generatedUrl
             ? 'Open this temporary anonymous playlist in YouTube'
             : 'Auto-match songs to YouTube videos, then build a playlist link'}
-          style={{
-            background: practiceButtonBg(),
-            border: '1px solid rgba(239,68,68,0.35)',
-            borderRadius: 6,
-            color: resolving || songs.length === 0 ? '#7f3333' : '#f87171',
-            fontSize: 12,
-            padding: '5px 12px',
-            cursor: resolving || songs.length === 0 ? 'default' : 'pointer',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {practiceButtonLabel()}
-        </button>
-        <button
-          onClick={() => setRediscoverOpen((v) => !v)}
+          onClick={generatedUrl ? handleOpenYoutube : handleGenerateLink}
+          disabled={resolving || songs.length === 0}
+          active
+          accent="red"
+        />
+        <ToolbarButton
+          icon={<History size={14} />}
+          label="Rediscover"
           title="Songs you haven't played recently"
-          style={{
-            background: rediscoverOpen ? 'rgba(59,130,246,0.15)' : 'transparent',
-            border: `1px solid ${rediscoverOpen ? 'rgba(59,130,246,0.4)' : 'rgba(255,255,255,0.15)'}`,
-            borderRadius: 6,
-            color: rediscoverOpen ? '#60a5fa' : '#aaa',
-            fontSize: 12,
-            padding: '5px 12px',
-            cursor: 'pointer',
-          }}
-        >
-          🔁 Rediscover
-        </button>
+          onClick={() => setRediscoverOpen((v) => !v)}
+          active={rediscoverOpen}
+          accent="blue"
+        />
+        <ToolbarButton
+          icon={<Sparkles size={14} />}
+          label="Generate"
+          title="Generate a set list from seed songs or artists"
+          onClick={() => setGenerateOpen((v) => !v)}
+          active={generateOpen}
+          accent="violet"
+        />
       </div>
+
+      {/* Generate panel */}
+      {generateOpen && (
+        <div className="mb-3.5">
+          <GenerateSetlistPanel currentSongs={songs} onReplaceSongs={replaceSongs} />
+        </div>
+      )}
 
       {/* Rediscover panel */}
       {rediscoverOpen && (

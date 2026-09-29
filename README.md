@@ -97,6 +97,10 @@ https://your-site.netlify.app/up-next?mode=setlist
 
 Both modes use the same control panel at `/up-next/control` — search for tracks, reorder with ↑/↓, and remove with ×.
 
+### Generate a set list
+
+The **Generate** button in the control panel builds a draft set list from up to 3 seeds (songs and/or artists) and a song count you choose (1–50). It blends Last.fm similar tracks, Last.fm top tracks for the seed artists, and songs from your play history (Rediscover), ordered so the same artist doesn't repeat back to back. Review the draft, remove any songs you don't want, then choose **Replace list** or **Add to existing** — nothing touches the live list until you do. Requires `VITE_LASTFM_API_KEY`.
+
 ---
 
 ## Getting YouTube Scrobbles into Last.fm
