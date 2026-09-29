@@ -27,6 +27,7 @@ import { upgradeArtUrl } from '../lib/setlistIO';
 import { SimilarTracksModal } from '../components/SimilarTracksModal';
 import { RediscoverPanel } from '../components/RediscoverPanel';
 import { Tooltip } from '../components/Tooltip';
+import { RowOverflowMenu, RowMenuItem } from '../components/RowOverflowMenu';
 import { Check, Search, Eye, Lock, Pencil, ChevronUp, ChevronDown, ChevronsUp, X } from 'lucide-react';
 import type { ItunesTrack, SetlistSong } from '../types/upnext';
 
@@ -76,19 +77,14 @@ function ArrowButton({
       onClick={onClick}
       disabled={disabled}
       aria-label={ARROW_TITLES[direction]}
+      className="flex size-10 shrink-0 items-center justify-center sm:size-[26px]"
       style={{
         background: 'transparent',
         border: '1px solid rgba(255,255,255,0.12)',
         borderRadius: 5,
         color: disabled ? '#444' : '#aaa',
         fontSize: 12,
-        width: 26,
-        height: 26,
         cursor: disabled ? 'default' : 'pointer',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        flexShrink: 0,
       }}
     >
       {direction === 'up' && <ChevronUp size={15} />}
@@ -119,19 +115,14 @@ function IconButton({
     <button
       onClick={onClick}
       aria-label={title}
+      className="flex size-10 shrink-0 items-center justify-center sm:size-[26px]"
       style={{
         background: active ? `${activeColor}26` : 'transparent',
         border: `1px solid ${active ? `${activeColor}66` : 'rgba(255,255,255,0.12)'}`,
         borderRadius: 5,
         color: active ? activeColor : '#888',
         fontSize: 13,
-        width: 26,
-        height: 26,
         cursor: 'pointer',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        flexShrink: 0,
         lineHeight: 1,
       }}
     >
@@ -226,10 +217,8 @@ function SortableSongRow({
   const rowStyle: React.CSSProperties = {
     display: 'flex',
     alignItems: isEditing ? 'flex-start' : 'center',
-    gap: 10,
     background: isSecret ? '#141414' : '#1a1a1a',
     borderRadius: 10,
-    padding: '10px 12px',
     border: isDragging ? '1px solid #555' : isSecret ? '1px solid #1f1f1f' : '1px solid #2a2a2a',
     transform: CSS.Transform.toString(transform),
     transition,
@@ -271,11 +260,12 @@ function SortableSongRow({
   }
 
   return (
-    <li ref={setNodeRef} style={rowStyle}>
+    <li ref={setNodeRef} className="gap-1.5 px-2 py-2.5 sm:gap-2.5 sm:px-3 sm:py-2.5" style={rowStyle}>
       {/* Drag handle */}
       <span
         {...attributes}
         {...listeners}
+        className="px-0.5 sm:px-1"
         style={{
           cursor: 'grab',
           color: '#444',
@@ -284,7 +274,8 @@ function SortableSongRow({
           flexShrink: 0,
           display: 'flex',
           alignItems: 'center',
-          padding: '2px 4px',
+          paddingTop: 2,
+          paddingBottom: 2,
           borderRadius: 4,
           touchAction: 'none',
           alignSelf: 'center',
@@ -298,13 +289,13 @@ function SortableSongRow({
 
       {/* Position label */}
       <span
+        className="min-w-[13px] sm:min-w-[22px]"
         style={{
           fontSize: 10,
           color: '#555',
           fontWeight: 600,
           letterSpacing: '0.05em',
           textTransform: 'uppercase',
-          minWidth: 22,
           flexShrink: 0,
           alignSelf: 'center',
         }}
@@ -318,21 +309,23 @@ function SortableSongRow({
           <img
             src={editArtUrl.trim()}
             alt=""
-            style={{ width: 40, height: 40, borderRadius: 6, objectFit: 'cover', flexShrink: 0, alignSelf: 'center' }}
+            className="size-9 sm:size-10"
+            style={{ borderRadius: 6, objectFit: 'cover', flexShrink: 0, alignSelf: 'center' }}
             onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
           />
         ) : (
-          <div style={{ width: 40, height: 40, borderRadius: 6, background: '#2a2a2a', flexShrink: 0, alignSelf: 'center' }} />
+          <div className="size-9 sm:size-10" style={{ borderRadius: 6, background: '#2a2a2a', flexShrink: 0, alignSelf: 'center' }} />
         ))
       ) : (
         song.artUrl ? (
           <img
             src={song.artUrl}
             alt=""
-            style={{ width: 40, height: 40, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
+            className="size-9 sm:size-10"
+            style={{ borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
           />
         ) : (
-          <div style={{ width: 40, height: 40, borderRadius: 6, background: '#2a2a2a', flexShrink: 0 }} />
+          <div className="size-9 sm:size-10" style={{ borderRadius: 6, background: '#2a2a2a', flexShrink: 0 }} />
         )
       )}
 
@@ -418,7 +411,7 @@ function SortableSongRow({
               {song.title}
             </div>
             {isSecret && (
-              <span style={{ fontSize: 10, color: '#eab308', fontWeight: 600, flexShrink: 0 }}>🔒 Secret</span>
+              <span className="hidden sm:inline" style={{ fontSize: 10, color: '#eab308', fontWeight: 600, flexShrink: 0 }}>🔒 Secret</span>
             )}
           </div>
           <div
@@ -433,103 +426,114 @@ function SortableSongRow({
             {song.artist}
           </div>
 
-          {/* YouTube video ID controls */}
-          {song.youtubeVideoId === null ? (
-            // Explicitly skipped — show dimmed label + un-skip option
-            <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 4 }}>
-              <span style={{ fontSize: 10, color: '#555', fontStyle: 'italic' }}>▶ skipped</span>
-              <button
-                onClick={onSkipVideo}
-                title="Un-skip (reset to needs attention)"
-                style={{
-                  background: 'transparent',
-                  border: '1px solid #333',
-                  borderRadius: 4,
-                  color: '#555',
-                  fontSize: 10,
-                  padding: '1px 6px',
-                  cursor: 'pointer',
-                }}
-              >
-                ↩ un-skip
-              </button>
-            </div>
-          ) : (
-            // undefined or string — show the editable input + skip + retry
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
-              <input
-                value={editVideoId}
-                onChange={(e) => setEditVideoId(e.target.value)}
-                onBlur={handleVideoIdBlur}
-                placeholder="YouTube ID or URL"
-                title="Paste a YouTube video ID or URL (e.g. dQw4w9WgXcQ)"
-                style={{
-                  background: song.youtubeVideoId === undefined ? 'rgba(239,68,68,0.08)' : '#252525',
-                  border: `1px solid ${videoBorderColor}`,
-                  borderRadius: 4,
-                  color: song.youtubeVideoId === undefined ? '#fca5a5' : '#aaa',
-                  fontSize: 10,
-                  padding: '2px 5px',
-                  width: 110,
-                  boxSizing: 'border-box',
-                  outline: 'none',
-                  fontFamily: 'monospace',
-                }}
-              />
-              <button
-                onClick={onSkipVideo}
-                title="Skip — exclude this song from the playlist"
-                style={{
-                  background: 'transparent',
-                  border: '1px solid #333',
-                  borderRadius: 4,
-                  color: '#555',
-                  fontSize: 10,
-                  padding: '1px 6px',
-                  cursor: 'pointer',
-                  flexShrink: 0,
-                }}
-              >
-                Skip
-              </button>
-            </div>
-          )}
+          {/* YouTube video ID controls — desktop only; not useful for on-the-fly mobile control and just adds clutter there */}
+          <div className="hidden sm:block">
+            {song.youtubeVideoId === null ? (
+              // Explicitly skipped — show dimmed label + un-skip option
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 4 }}>
+                <span style={{ fontSize: 10, color: '#555', fontStyle: 'italic' }}>▶ skipped</span>
+                <button
+                  onClick={onSkipVideo}
+                  title="Un-skip (reset to needs attention)"
+                  style={{
+                    background: 'transparent',
+                    border: '1px solid #333',
+                    borderRadius: 4,
+                    color: '#555',
+                    fontSize: 10,
+                    padding: '1px 6px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  ↩ un-skip
+                </button>
+              </div>
+            ) : (
+              // undefined or string — show the editable input + skip + retry
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                <input
+                  value={editVideoId}
+                  onChange={(e) => setEditVideoId(e.target.value)}
+                  onBlur={handleVideoIdBlur}
+                  placeholder="YouTube ID or URL"
+                  title="Paste a YouTube video ID or URL (e.g. dQw4w9WgXcQ)"
+                  style={{
+                    background: song.youtubeVideoId === undefined ? 'rgba(239,68,68,0.08)' : '#252525',
+                    border: `1px solid ${videoBorderColor}`,
+                    borderRadius: 4,
+                    color: song.youtubeVideoId === undefined ? '#fca5a5' : '#aaa',
+                    fontSize: 10,
+                    padding: '2px 5px',
+                    width: 110,
+                    boxSizing: 'border-box',
+                    outline: 'none',
+                    fontFamily: 'monospace',
+                  }}
+                />
+                <button
+                  onClick={onSkipVideo}
+                  title="Skip — exclude this song from the playlist"
+                  style={{
+                    background: 'transparent',
+                    border: '1px solid #333',
+                    borderRadius: 4,
+                    color: '#555',
+                    fontSize: 10,
+                    padding: '1px 6px',
+                    cursor: 'pointer',
+                    flexShrink: 0,
+                  }}
+                >
+                  Skip
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
-      {/* Controls */}
+      {/* Controls — on narrow screens only Edit/Remove/Done stay inline; the rest
+          move into a tap-to-open overflow menu so rows keep room for the title. */}
       {!isEditing && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-          {/* Suggest similar — Last.fm similar-tracks lookup */}
-          <IconButton onClick={onSuggestSimilar} title="Suggest similar tracks">
-            <Search size={14} />
-          </IconButton>
-          {/* Secret toggle */}
-          <IconButton onClick={onToggleSecret} title={isSecret ? 'Unhide from overlay' : 'Hide from overlay (secret)'} active={isSecret}>
-            {isSecret ? <Lock size={14} /> : <Eye size={14} />}
-          </IconButton>
-          {/* Edit */}
-          <IconButton onClick={onStartEdit} title="Edit song info">
-            <Pencil size={14} />
-          </IconButton>
-          <ArrowButton direction="first" disabled={isFirst} onClick={onMoveFirst} />
-          <ArrowButton direction="up" disabled={isFirst} onClick={onMoveUp} />
-          <ArrowButton direction="down" disabled={isLast} onClick={onMoveDown} />
+        <div className="flex shrink-0 items-center gap-1 sm:gap-1">
+          {/* Suggest similar — Last.fm similar-tracks lookup (desktop only) */}
+          <span className="hidden sm:inline-flex">
+            <IconButton onClick={onSuggestSimilar} title="Suggest similar tracks">
+              <Search size={14} />
+            </IconButton>
+          </span>
+          {/* Secret toggle (desktop only) */}
+          <span className="hidden sm:inline-flex">
+            <IconButton onClick={onToggleSecret} title={isSecret ? 'Unhide from overlay' : 'Hide from overlay (secret)'} active={isSecret}>
+              {isSecret ? <Lock size={14} /> : <Eye size={14} />}
+            </IconButton>
+          </span>
+          {/* Edit (desktop only) */}
+          <span className="hidden sm:inline-flex">
+            <IconButton onClick={onStartEdit} title="Edit song info">
+              <Pencil size={14} />
+            </IconButton>
+          </span>
+          {/* Move buttons (desktop only) — on mobile, drag-and-drop already reorders */}
+          <span className="hidden sm:inline-flex">
+            <ArrowButton direction="first" disabled={isFirst} onClick={onMoveFirst} />
+          </span>
+          <span className="hidden sm:inline-flex">
+            <ArrowButton direction="up" disabled={isFirst} onClick={onMoveUp} />
+          </span>
+          <span className="hidden sm:inline-flex">
+            <ArrowButton direction="down" disabled={isLast} onClick={onMoveDown} />
+          </span>
           <Tooltip label="Remove from set list">
             <button
               onClick={onRemove}
+              className="flex size-10 shrink-0 items-center justify-center sm:size-[26px]"
               style={{
                 background: 'transparent',
                 border: '1px solid rgba(255,255,255,0.12)',
                 borderRadius: 5,
                 color: '#888',
-                width: 26,
-                height: 26,
                 cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0,
               }}
               onMouseEnter={(e) => (e.currentTarget.style.color = '#ef4444')}
               onMouseLeave={(e) => (e.currentTarget.style.color = '#888')}
@@ -542,6 +546,22 @@ function SortableSongRow({
           <IconButton onClick={onDone} title="Done — mark as played and log to history" active={isDone} activeColor="#22c55e">
             <Check size={15} />
           </IconButton>
+          {/* Overflow menu — mobile only — holds the actions hidden above */}
+          <span className="inline-flex sm:hidden">
+            <RowOverflowMenu>
+              <RowMenuItem icon={<Pencil size={15} />} label="Edit song info" onClick={onStartEdit} />
+              <RowMenuItem icon={<Search size={15} />} label="Suggest similar tracks" onClick={onSuggestSimilar} />
+              <RowMenuItem
+                icon={isSecret ? <Lock size={15} /> : <Eye size={15} />}
+                label={isSecret ? 'Unhide from overlay' : 'Hide from overlay (secret)'}
+                onClick={onToggleSecret}
+                active={isSecret}
+              />
+              <RowMenuItem icon={<ChevronsUp size={15} />} label="Move to top" onClick={onMoveFirst} disabled={isFirst} />
+              <RowMenuItem icon={<ChevronUp size={15} />} label="Move up" onClick={onMoveUp} disabled={isFirst} />
+              <RowMenuItem icon={<ChevronDown size={15} />} label="Move down" onClick={onMoveDown} disabled={isLast} />
+            </RowOverflowMenu>
+          </span>
         </div>
       )}
       {doneError && (
@@ -742,12 +762,12 @@ export function UpNextControl() {
 
   return (
     <div
+      className="p-4 sm:p-6 md:p-8"
       style={{
         minHeight: '100vh',
         background: '#111',
         color: '#fff',
         fontFamily: 'system-ui, -apple-system, sans-serif',
-        padding: '32px 24px',
         boxSizing: 'border-box',
       }}
     >
@@ -915,8 +935,8 @@ export function UpNextControl() {
         onChange={handleImportFileChange}
       />
 
-      {/* Export / Import toolbar */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+      {/* Export / Import toolbar — wraps to multiple lines instead of forcing horizontal page scroll */}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
         <button
           onClick={() => exportSetlist(songs)}
           style={{
