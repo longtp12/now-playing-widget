@@ -434,6 +434,18 @@ function SortableSongRow({
                 >
                   Skip
                 </button>
+                {typeof song.youtubeVideoId === 'string' && isValidVideoId(song.youtubeVideoId) && (
+                  <a
+                    href={`https://www.youtube.com/watch?v=${song.youtubeVideoId}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Play the YouTube tutorial in a new tab"
+                    className="inline-flex shrink-0 items-center gap-[3px] rounded-[4px] border border-red-400/40 px-1.5 py-px text-[10px] text-red-400 no-underline hover:bg-red-400/10"
+                  >
+                    <Play size={10} />
+                    Play
+                  </a>
+                )}
               </div>
             )}
           </div>
