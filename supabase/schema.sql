@@ -117,3 +117,38 @@ create table song_play_history (
 alter table song_play_history enable row level security;
 create policy "public read" on song_play_history for select using (true);
 create policy "public write" on song_play_history for insert with check (true);
+
+-- ============================================================
+-- Extension Now Playing — single-row state written by the browser extension
+-- ============================================================
+-- The extension in extension/ scrapes the playing YouTube / YouTube Music tab
+-- and PATCHes this row. The widget (?mode=extension) subscribes to it.
+-- Only sparse events are written (track change, play/pause/seek, 15s heartbeat);
+-- the widget interpolates position between them.
+
+create table extension_now_playing (
+  id int primary key default 1,
+  video_id text,
+  title text,
+  artist text,
+  album text,
+  artwork_url text,
+  -- 'youtube' | 'ytmusic'
+  source text,
+  -- 'playing' | 'paused' | 'offline'
+  status text not null default 'offline',
+  position_ms int,
+  -- null for live streams
+  duration_ms int,
+  playback_rate real not null default 1,
+  updated_at timestamptz default now(),
+  constraint single_row check (id = 1)
+);
+
+insert into extension_now_playing (id) values (1);
+
+alter table extension_now_playing enable row level security;
+create policy "public read"  on extension_now_playing for select using (true);
+create policy "public write" on extension_now_playing for update using (true);
+
+alter publication supabase_realtime add table extension_now_playing;

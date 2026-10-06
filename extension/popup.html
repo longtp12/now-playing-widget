@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Now Playing Widget Bridge</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      body {
+        width: 260px;
+        margin: 0;
+        padding: 14px;
+        background: #111;
+        color: #e5e5e5;
+        font: 13px/1.4 system-ui, sans-serif;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .title {
+        font-size: 14px;
+        font-weight: 600;
+      }
+      #state {
+        margin: 2px 0 0;
+        color: #888;
+        font-size: 12px;
+      }
+      #state.live {
+        color: #4ade80;
+      }
+      .switch {
+        position: relative;
+        flex: none;
+        width: 40px;
+        height: 22px;
+      }
+      .switch input {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        opacity: 0;
+        cursor: pointer;
+      }
+      .track {
+        position: absolute;
+        inset: 0;
+        border-radius: 999px;
+        background: #2a2a2a;
+        transition: background 0.15s;
+        pointer-events: none;
+      }
+      .track::after {
+        content: '';
+        position: absolute;
+        top: 3px;
+        left: 3px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: #aaa;
+        transition: transform 0.15s, background 0.15s;
+      }
+      input:checked + .track {
+        background: #15803d;
+      }
+      input:checked + .track::after {
+        transform: translateX(18px);
+        background: #fff;
+      }
+      input:focus-visible + .track {
+        outline: 2px solid #3888ff;
+        outline-offset: 2px;
+      }
+      #hint {
+        margin: 10px 0 0;
+        color: #fbbf24;
+        font-size: 12px;
+      }
+      pre {
+        margin: 10px 0 0;
+        padding: 8px;
+        border-radius: 6px;
+        background: #161616;
+        color: #aaa;
+        font: 11px/1.5 ui-monospace, monospace;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      a {
+        display: inline-block;
+        margin-top: 12px;
+        color: #888;
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="row">
+      <div>
+        <div class="title">Go live</div>
+        <p id="state">Off — nothing is sent</p>
+      </div>
+      <label class="switch">
+        <input id="live" type="checkbox" aria-label="Go live" />
+        <span class="track"></span>
+      </label>
+    </div>
+    <p id="hint" hidden>Add your Supabase URL and key in settings first.</p>
+    <pre id="debug"></pre>
+    <a id="settings" href="#">Settings</a>
+    <script src="popup.js"></script>
+  </body>
+</html>
