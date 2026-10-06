@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { exportSetlist, importSetlist, mergeSongLists } from '../lib/setlistIO';
+import { exportSetlist, importSetlist, mergeSongLists, getVisibleSongs } from '../lib/setlistIO';
 import {
   DndContext,
   PointerSensor,
@@ -181,6 +181,7 @@ function SortableSongRow({
   idx,
   isFirst,
   isLast,
+  isCurrent,
   isEditing,
   isDone,
   doneError,
@@ -201,6 +202,8 @@ function SortableSongRow({
   readonly idx: number;
   readonly isFirst: boolean;
   readonly isLast: boolean;
+  /** True for the track the Now Playing overlay is showing (first non-secret song). */
+  readonly isCurrent: boolean;
   readonly isEditing: boolean;
   /** True while this row's Done confirmation is flashing, just before it's removed. */
   readonly isDone: boolean;
@@ -390,6 +393,11 @@ function SortableSongRow({
             <div className="truncate text-[13px] font-semibold text-white">
               {song.title}
             </div>
+            {isCurrent && (
+              <span className="shrink-0 rounded-[4px] border border-green-400/40 bg-green-400/15 px-1.5 py-px text-[10px] font-semibold tracking-[0.05em] text-green-400">
+                Now playing
+              </span>
+            )}
             {isSecret && (
               <span className="hidden shrink-0 text-[10px] font-semibold text-[#eab308] sm:inline">🔒 Secret</span>
             )}
@@ -541,6 +549,8 @@ export function UpNextControl() {
   const [query, setQuery] = useState('');
   const [searchStore, setSearchStore] = useState<SearchStore>('gb');
   const { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs, replaceSongs, toggleSecret, setAllSecret, updateSong, batchUpdateVideoIds, refresh } = useSetlistSongs();
+  // Same song the Now Playing overlay shows: the first one that is not secret.
+  const currentSongId = getVisibleSongs(songs)[0]?.id ?? null;
 
   // Manual refresh — iOS can leave the PWA's realtime websocket dead after backgrounding,
   // otherwise requiring a full app restart to see changes made from another device.
@@ -1006,6 +1016,7 @@ export function UpNextControl() {
                   idx={idx}
                   isFirst={idx === 0}
                   isLast={idx === songs.length - 1}
+                  isCurrent={song.id === currentSongId}
                   isEditing={editingId === song.id}
                   isDone={doneIds.has(song.id)}
                   doneError={doneErrors[song.id]}
