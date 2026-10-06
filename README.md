@@ -1,17 +1,19 @@
 # Now Playing Widget
 
-A polished, animated "Now Playing" widget that shows your current Last.fm scrobble in real time — with glassmorphism styling, vinyl record artwork rotation, and adaptive glow colors extracted from album art.
+A polished, animated "Now Playing" widget for OBS — with glassmorphism styling, vinyl record artwork rotation, and adaptive glow colors extracted from album art. It can show your current Last.fm scrobble (default), the next song of a live set list (`?mode=setlist`), or whatever is playing in your browser on YouTube / YouTube Music, with a progress bar (`?mode=extension`). The repo also ships OBS overlays and private control panels for an Up Next queue, a guest spotlight, a countdown and a stream banner.
 
 ## Features
 
+- **Three data sources** — Last.fm (default), a Supabase set list, or a browser extension that reads YouTube / YouTube Music directly
 - **Live polling** — checks Last.fm every 15 seconds; pauses when the tab is hidden
+- **Progress bar** — elapsed / total time with a glowing fill (extension mode only; Last.fm has no playback position)
 - **Dominant color extraction** — card glow shifts to match the album artwork
 - **Vinyl spin** — artwork rotates continuously while playing, eases to a stop when paused
 - **Ripple animation** — a ring pulses outward whenever a new track is detected
 - **Marquee scroll** — artist/title scrolls only when text overflows its container
 - **Crossfade transitions** — track info fades in/out on track changes
 - **Ambient pulse** — soft blobs behind the artwork breathe while playing
-- **Graceful fallbacks** — placeholder gradient when no artwork is available; quiet error state when Last.fm is unreachable
+- **Graceful fallbacks** — placeholder gradient when no artwork is available; quiet error state when the source is unreachable
 
 ## Quick Start
 
@@ -39,13 +41,15 @@ VITE_LASTFM_USERNAME=your_username_here
 
 Get a free API key at <https://www.last.fm/api/account/create>.
 
+These two are all the default (Last.fm) widget needs. Set list mode, extension mode and every overlay below also need Supabase — see [Up Next / Set List Feature](#up-next--set-list-feature), steps 1–2.
+
 ### 3. Run
 
 ```bash
 npm run dev
 ```
 
-Open <http://localhost:5173>.
+Open <http://localhost:5174>.
 
 ---
 
@@ -59,6 +63,9 @@ A set-list-driven mode lets both overlays source track data from a shared, live-
 |---|---|---|
 | **Now Playing** (`/`) | Polls Last.fm as usual | Displays `songs[0]` from the set list |
 | **Up Next** (`/up-next`) | Displays `songs[0]` from the set list | Displays `songs[1]` from the set list |
+| **Queue Strip** (`/queue-strip`) | Lists the songs after the Up Next one, starting at `songs[1]` | Starts at `songs[2]` |
+
+Songs marked secret are skipped everywhere before indexing, so hidden songs never shift what the overlays show.
 
 The control panel (`/up-next/control`) always manages the same set list regardless of which mode any overlay is using.
 
@@ -79,23 +86,25 @@ Params are independent and combinable:
 
 /up-next                    → Up Next overlay, set list songs[0]
 /up-next?mode=setlist       → Up Next overlay, set list songs[1]
+
+/?mode=extension            → Now Playing from the browser extension (see below)
 ```
 
 ### Example OBS Browser Source URLs
 
 **Default mode** (Now Playing = Last.fm, Up Next = 1st in list):
 ```
-https://your-site.netlify.app/
-https://your-site.netlify.app/up-next
+https://your-site.vercel.app/
+https://your-site.vercel.app/up-next
 ```
 
 **Set-list mode** (Now Playing = 1st in list, Up Next = 2nd in list):
 ```
-https://your-site.netlify.app/?mode=setlist
-https://your-site.netlify.app/up-next?mode=setlist
+https://your-site.vercel.app/?mode=setlist
+https://your-site.vercel.app/up-next?mode=setlist
 ```
 
-Both modes use the same control panel at `/up-next/control` — search for tracks, reorder with ↑/↓, and remove with ×.
+Both modes use the same control panel at `/up-next/control`.
 
 ### Generate a set list
 
@@ -157,43 +166,55 @@ If you play YouTube Music on Android, [Pano Scrobbler](https://play.google.com/s
 ## Project Structure
 
 ```
+api/                           # Vercel serverless functions
+  auth/                        # login / logout / session (Google Authenticator gate)
+  search.ts                    # iTunes search proxy
+  tiktok-avatar.ts             # TikTok avatar scraper
+extension/                     # Chrome extension (MV3, no build): content.js scrapes, background.js writes to Supabase, popup = Go live toggle
+scripts/
+  totp-setup.mjs               # Generates TOTP_SECRET / SESSION_SECRET (npm run totp:setup)
+supabase/
+  schema.sql                   # All tables, RLS policies and realtime publications
 src/
-  types/
-    lastfm.ts                  # Typed Last.fm API response interfaces
-    upnext.ts                  # UpNextState, SetlistSong, ItunesTrack types
-    countdown.ts               # CountdownState type
-    streamBanner.ts            # StreamBannerState type
+  types/                       # lastfm, upnext (SetlistSong, ItunesTrack), countdown, streamBanner
   hooks/
     useLastFmNowPlaying.ts     # Polling, visibility handling, now-playing detection
-    useSetlistSongs.ts         # Supabase realtime set list (add/remove/reorder)
     useExtensionNowPlaying.ts  # Supabase realtime row fed by the browser extension (?mode=extension)
+    useSetlistSongs.ts         # Supabase realtime set list (add/remove/reorder/replace)
     useSongHistory.ts          # Supabase song_play_history (log a play, fetch history)
     useSimilarTracks.ts        # Last.fm track.getsimilar, for the Suggest Similar modal
+    useGenerateSetlist.ts      # Draft set list from seeds (Last.fm + history)
+    useYoutubePlaylistLink.ts  # "Practice on YouTube" playlist link
+    useTrackSearch.ts          # iTunes search with debounce + artist-boost ranking
     useDominantColor.ts        # Canvas-based dominant color extraction
     useMarqueeOverflow.ts      # Detects text overflow for conditional marquee
-    useTrackSearch.ts          # iTunes search with debounce + artist-boost ranking
-    useCountdownStore.ts       # Supabase realtime countdown state
-    useStreamBannerStore.ts    # Supabase realtime stream banner state
+    useGuestSpotlightStore.ts, useCountdownStore.ts, useStreamBannerStore.ts  # Supabase realtime overlay state
+    usePwaPageMeta.ts          # Installs the Up Next control page as a PWA
   components/
+    NowPlayingWidget.tsx       # Glassmorphism card, composes all subcomponents
+    NowPlayingProgress.tsx     # Glowing progress bar + elapsed/total time (extension mode)
     AlbumArt.tsx               # Vinyl disc, rotation, ripple, ambient blobs
     TrackInfo.tsx              # Title/artist crossfade + marquee
     PlaybackStatusIndicator.tsx # Animated bars / paused / offline icons
-    NowPlayingWidget.tsx       # Glassmorphism card, composes all subcomponents
-    NowPlayingProgress.tsx     # Glowing progress bar + elapsed/total time (extension mode)
     BlurredArtBackground.tsx   # Blurred/scaled art fill, shared by all card widgets
     NoThumbnailCard.tsx        # Card shell for widgets with no thumbnail (Countdown, Stream Banner)
+    QueueStrip.tsx             # Upcoming-songs strip
+    RequireAuth.tsx            # Google Authenticator gate for control pages
+    GenerateSetlistPanel.tsx   # Generate a draft set list
     RediscoverPanel.tsx        # Set list history grouped into "haven't played in a while"
     SimilarTracksModal.tsx     # Last.fm similar-tracks modal, resolves picks through iTunes
+    RowOverflowMenu.tsx, Tooltip.tsx  # Control panel UI helpers
   pages/
     UpNextOverlay.tsx          # OBS overlay — reads set list, respects ?mode=setlist
     UpNextControl.tsx          # Set list builder control panel
+    QueueStripOverlay.tsx      # OBS overlay — songs after Up Next
     NowPlayingControl.tsx      # Extension-mode status, preview and clear (behind the TOTP gate)
-    CountdownOverlay.tsx       # OBS overlay — ticking countdown card
-    CountdownControl.tsx       # Countdown control panel
-    StreamBannerOverlay.tsx    # OBS overlay — persistent LIVE banner
-    StreamBannerControl.tsx    # Stream banner control panel
+    GuestSpotlightOverlay.tsx / GuestSpotlightControl.tsx
+    CountdownOverlay.tsx / CountdownControl.tsx
+    StreamBannerOverlay.tsx / StreamBannerControl.tsx
+  lib/                         # setlistIO, rediscoverIO, resolveSong, generateSetlist, lastfm, supabaseClient, ...
+  server/                      # Code shared by the Vercel functions and the Vite dev middleware
   App.tsx                      # Routes; NowPlayingPage splits on ?mode=setlist / extension
-extension/                     # Chrome extension (MV3, no build): content.js scrapes, background.js writes to Supabase
 ```
 
 ## Tech Stack
@@ -201,9 +222,13 @@ extension/                     # Chrome extension (MV3, no build): content.js sc
 - [Vite 8](https://vite.dev) + React 19 + TypeScript
 - [Framer Motion](https://www.framer.com/motion/) — all animations
 - [Tailwind CSS v4](https://tailwindcss.com) — utility classes
-- [Last.fm API](https://www.last.fm/api) — `user.getrecenttracks`
-- [Supabase](https://supabase.com) — realtime set list sync
+- [Last.fm API](https://www.last.fm/api) — `user.getrecenttracks`, similar and top tracks
+- iTunes Search API — cover art and metadata, through the `/api/search` proxy
+- [Supabase](https://supabase.com) — realtime set list and overlay state
+- [dnd-kit](https://dndkit.com) — drag-to-reorder in the control panel
 - [React Router DOM](https://reactrouter.com) — client-side routing
+- [Vercel](https://vercel.com) — hosting and serverless functions (`api/`)
+- [oxlint](https://oxc.rs) — `npm run lint`
 
 ---
 
@@ -215,9 +240,11 @@ Shows an upcoming track overlay in OBS, controlled privately from any device via
 
 | Route | Purpose |
 |---|---|
-| `/` | Now Playing widget (Last.fm or set list depending on `?mode`) |
+| `/` | Now Playing widget (Last.fm, set list or browser extension depending on `?mode`) |
 | `/up-next` | **OBS Browser Source** — overlay card, transparent background |
-| `/up-next/control` | **Private control panel** — set list builder |
+| `/queue-strip` | **OBS Browser Source** — the songs after Up Next, transparent background |
+| `/up-next/control` | **Private control panel** — set list builder (installable as a PWA) |
+| `/now-playing/control` | **Private control panel** — browser-extension status, preview and clear |
 
 ### 1. Create a Supabase project
 
@@ -240,14 +267,19 @@ VITE_SUPABASE_URL=https://your-project-id.supabase.co
 VITE_SUPABASE_PUBLISHABLE_KEY=your-anon-public-key-here
 ```
 
-### 3. Set environment variables on Netlify
+Optional: `VITE_YOUTUBE_API_KEY` (YouTube Data API v3) enables the auto-matching in **Generate YouTube Link** (see [Practice on YouTube](#practice-on-youtube)). The control-panel login variables are covered in [Protecting the control panels](#protecting-the-control-panels).
 
-In your Netlify site: **Site settings → Environment variables**, add:
+### 3. Set environment variables on Vercel
+
+In your Vercel project: **Settings → Environment Variables**, add:
 
 - `VITE_SUPABASE_URL`
 - `VITE_SUPABASE_PUBLISHABLE_KEY`
+- `VITE_LASTFM_API_KEY` and `VITE_LASTFM_USERNAME` (default Now Playing and Generate)
+- `VITE_YOUTUBE_API_KEY` (optional)
+- `TOTP_SECRET` and `SESSION_SECRET` (control-panel login, server-only)
 
-The deployed `/up-next` overlay needs these to reach Supabase.
+The deployed overlays need the `VITE_` ones to reach Supabase and Last.fm. Redeploy after changing them.
 
 ### 4. Add overlays as OBS Browser Sources
 
@@ -259,7 +291,20 @@ The deployed `/up-next` overlay needs these to reach Supabase.
 
 ### 5. Use the control panel
 
-Bookmark `https://your-site.netlify.app/up-next/control` privately (never add it to OBS). Search for tracks, add them to the list, reorder with ↑/↓ arrows, and remove with ×.
+Bookmark `https://your-site.vercel.app/up-next/control` privately (never add it to OBS). Search for tracks (pick the iTunes **Storefront** to search), add them to the list, and manage the rows:
+
+- **Reorder** by dragging, with ↑/↓, or with the double-chevron to jump a song to the top.
+- **Hide from overlay** (the lock icon) marks a song secret: it stays in your list but the overlays skip it. **Secret All / Unhide All** toggles the whole list.
+- **Reorganize** moves every enabled (non-secret) song above the secret ones, keeping the order inside each group. The overlays don't change, since they already skip secret songs.
+- The row that is currently on the Now Playing overlay carries a **Now playing** tag.
+- **Export / Import** saves the list to a JSON file and loads one back (overwrite or add).
+- **Done** (✓) and **×** finish or remove a song; see below.
+
+The page can be installed as a standalone app on a phone or tablet ("Add to Home Screen") for use during a stream.
+
+#### Practice on YouTube
+
+**Generate YouTube Link** matches each song to a YouTube video (through the YouTube Data API, so it needs `VITE_YOUTUBE_API_KEY`) and builds a temporary, anonymous playlist you can open with **Practice on YouTube**. Each row shows its matched video ID, a **Play** button for that one tutorial, and **Skip** to leave a song out.
 
 ### 6. Set list history & suggestions
 
@@ -271,17 +316,17 @@ Click the ✓ **Done** button on a song's row the moment you finish playing it d
 
 **Rediscover → surface older songs**
 
-Click **🔁 Rediscover** to open a panel of songs you haven't played in a while — grouped from history by title+artist (case-insensitive), sorted oldest-last-played first, and excluding anything already in your current set list. Each row shows artwork, how long ago it was last played, and a **+ Add to set list** button. Empty until you've marked at least one song Done.
+Click **Rediscover** to open a panel of songs you haven't played in a while — grouped from history by title+artist (case-insensitive), sorted oldest-last-played first, and excluding anything already in your current set list. Each row shows artwork, how long ago it was last played, and a **+ Add to set list** button. Empty until you've marked at least one song Done.
 
 **Suggest Similar → quick related-song ideas**
 
-Click the 🔎 **Suggest similar** icon on any row while building a set list to open a modal of tracks Last.fm considers similar (via `track.getsimilar`), each with a match percentage. Click a result to resolve it through the same iTunes search-and-rank flow used everywhere else in the app (for clean artwork/metadata) and add it to the set list — the modal then closes automatically. Songs already in your current set list are filtered out of the suggestions. Niche tracks with no Last.fm similarity data show a quiet "No similar tracks found" state rather than an error.
+Click the magnifier (**Suggest similar**) icon on any row while building a set list to open a modal of tracks Last.fm considers similar (via `track.getsimilar`), each with a match percentage. Click a result to resolve it through the same iTunes search-and-rank flow used everywhere else in the app (for clean artwork/metadata) and add it to the set list — the modal then closes automatically. Songs already in your current set list are filtered out of the suggestions. Niche tracks with no Last.fm similarity data show a quiet "No similar tracks found" state rather than an error.
 
 ---
 
 ## Protecting the control panels
 
-On the deployed site, all four control pages (`/up-next/control`, `/guest-spotlight/control`, `/countdown/control`, `/stream-banner/control`) ask for a Google Authenticator code. A correct code sets a signed, HttpOnly session cookie that lasts 7 days (fixed from login, not sliding). `localhost` and LAN dev hosts skip the prompt. Overlay routes are never gated.
+On the deployed site, all five control pages (`/up-next/control`, `/now-playing/control`, `/guest-spotlight/control`, `/countdown/control`, `/stream-banner/control`) ask for a Google Authenticator code. A correct code sets a signed, HttpOnly session cookie that lasts 7 days (fixed from login, not sliding). `localhost` and LAN dev hosts skip the prompt. Overlay routes are never gated.
 
 **One-time setup**
 
