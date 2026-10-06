@@ -33,7 +33,7 @@ import { isLocalHostname } from '../lib/isLocalHostname';
 import { RowOverflowMenu, RowMenuItem } from '../components/RowOverflowMenu';
 import {
   Check, Search, Eye, Lock, Pencil, ChevronUp, ChevronDown, ChevronsUp, X, RefreshCw,
-  Download, Upload, ListVideo, Play, History, Sparkles,
+  Download, Upload, ListVideo, Play, History, Sparkles, ArrowUpToLine,
 } from 'lucide-react';
 import type { ItunesTrack, SetlistSong } from '../types/upnext';
 
@@ -713,6 +713,19 @@ export function UpNextControl() {
   }
   const { results, isLoading, error } = useTrackSearch(query, searchStore);
   const allSecret = songs.length > 0 && songs.every((s) => s.isSecret ?? false);
+  // True when a non-secret song sits below a secret one, i.e. there is something to move up.
+  const canReorganize = songs.some(
+    (s, i) => !(s.isSecret ?? false) && songs.slice(0, i).some((p) => p.isSecret ?? false),
+  );
+
+  // Stable partition: enabled songs first, secret songs after, relative order kept in both
+  // groups. getVisibleSongs() filters secrets, so the overlays' order doesn't change.
+  function handleReorganize() {
+    void replaceSongs([
+      ...songs.filter((s) => !(s.isSecret ?? false)),
+      ...songs.filter((s) => s.isSecret ?? false),
+    ]);
+  }
 
   function practiceButtonLabel(): string {
     if (!resolving && generatedUrl) return 'Practice on YouTube';
@@ -868,6 +881,13 @@ export function UpNextControl() {
           disabled={songs.length === 0}
           active={allSecret}
           accent="gold"
+        />
+        <ToolbarButton
+          icon={<ArrowUpToLine size={14} />}
+          label="Reorganize"
+          title="Move all enabled (non-secret) songs to the top, keeping their order"
+          onClick={handleReorganize}
+          disabled={!canReorganize}
         />
         <ToolbarButton
           icon={generatedUrl ? <Play size={14} /> : <ListVideo size={14} />}
