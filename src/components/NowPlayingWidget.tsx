@@ -3,6 +3,7 @@ import { AlbumArt } from "./AlbumArt";
 import { TrackInfo } from "./TrackInfo";
 import { PlaybackStatusIndicator } from "./PlaybackStatusIndicator";
 import { BlurredArtBackground } from "./BlurredArtBackground";
+import { NowPlayingProgress } from "./NowPlayingProgress";
 import { useDominantColor } from "../hooks/useDominantColor";
 import type { NowPlayingTrack } from "../hooks/useLastFmNowPlaying";
 import type { WidgetStyle } from "../App";
@@ -12,6 +13,8 @@ interface NowPlayingWidgetProps {
   isLoading: boolean;
   error: string | null;
   style?: WidgetStyle;
+  /** Second line of the empty state; names whatever source is being waited on. */
+  emptyHint?: string;
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -33,6 +36,7 @@ export function NowPlayingWidget({
   isLoading,
   error,
   style = "default",
+  emptyHint = "Waiting for scrobbles…",
 }: NowPlayingWidgetProps) {
   const dominantColor = useDominantColor(track?.artworkUrl ?? null);
 
@@ -165,7 +169,7 @@ export function NowPlayingWidget({
                   Nothing playing
                 </p>
                 <p className="text-[0.72rem] text-[rgba(100,116,139,0.7)]">
-                  Waiting for scrobbles…
+                  {emptyHint}
                 </p>
               </div>
             </motion.div>
@@ -208,6 +212,14 @@ export function NowPlayingWidget({
                     </span>
                   )}
                 </div>
+                {track.durationMs ? (
+                  <NowPlayingProgress
+                    track={track}
+                    durationMs={track.durationMs}
+                    dominantColor={dominantColor}
+                    showTime={!isCompact}
+                  />
+                ) : null}
               </div>
             </motion.div>
           )}

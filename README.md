@@ -67,7 +67,7 @@ The control panel (`/up-next/control`) always manages the same set list regardle
 | Param | Values | Effect |
 |---|---|---|
 | `?style=` | `default` (default), `compact`, `overlay` | Visual variant — replaces the old `?mode=` visual param |
-| `?mode=` | *(absent)* or `setlist` | Data source — absent = Last.fm / set list index 0; `setlist` = set list index 0 or 1 |
+| `?mode=` | *(absent)*, `setlist` or `extension` | Data source — absent = Last.fm / set list index 0; `setlist` = set list index 0 or 1; `extension` = the browser extension (Now Playing only, see below) |
 
 Params are independent and combinable:
 
@@ -103,6 +103,38 @@ The **Generate** button in the control panel builds a draft set list from up to 
 
 ---
 
+## Browser Extension Mode
+
+Last.fm can't report how far into a track you are and sometimes has no cover art. `?mode=extension` instead reads what is playing in your browser, straight from the YouTube or YouTube Music player, and adds a progress bar with elapsed / total time.
+
+```
+/?mode=extension
+/?mode=extension&style=compact
+```
+
+How it works: the extension in `extension/` runs in each YouTube tab, reads the track (title, artist, album, art, position, duration, paused state) and `PATCH`es one row of the `extension_now_playing` table in Supabase. The widget subscribes to that row over realtime, so it works in an OBS browser source on any machine. Writes only happen on track change, play / pause / seek and a 15 s heartbeat; the widget ticks the progress bar itself. If the heartbeat stops for 45 s (browser closed), the widget goes back to "Nothing playing".
+
+### Setup
+
+1. Run the `extension_now_playing` section of `supabase/schema.sql` in your Supabase SQL Editor (once).
+2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the `extension/` folder (works in any Chromium browser).
+3. Open the extension's **Options** and paste your Supabase URL and publishable key (the same `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` as in `.env`).
+4. Click the extension's toolbar icon and switch **Go live** on. It is off by default and nothing is sent to Supabase until you do; switching it off clears the widget.
+5. Play something on YouTube or YouTube Music, then open `/?mode=extension`.
+
+### Control page
+
+`/now-playing/control` is the private control page for this mode, behind the same Google Authenticator gate as the other `*/control` pages (local and LAN dev hosts skip the gate). It shows whether the extension is connected, what is playing and when it last reported, a live preview of the overlay and a **Clear now playing** button, and it has copy buttons for the OBS browser-source URLs. Don't add it to OBS; the overlay itself (`/?mode=extension`) stays public so OBS can load it.
+
+After pulling changes to `extension/`, click the reload icon on its card in `chrome://extensions`. The toolbar badge shows `ON` while it is publishing, `OFF` when Go live is off, `SET` when the options are missing and `ERR` when a write fails.
+
+Notes:
+- On regular YouTube, artist and title are guessed from the video title and channel (`Artist - Title`, ` - Topic` channels, `(Official Video)` noise stripped). YouTube Music provides them directly and gives the best results.
+- Ads are never published; the widget freezes on the last known position while one plays.
+- Only watch pages count: the YouTube home page, search and Shorts are ignored.
+
+---
+
 ## Getting YouTube Scrobbles into Last.fm
 
 Last.fm does **not** pull from YouTube directly — it only shows music that has been *scrobbled* (reported) to your account. To scrobble YouTube playback automatically, install a browser extension that intercepts YouTube and forwards track data to Last.fm:
@@ -134,6 +166,7 @@ src/
   hooks/
     useLastFmNowPlaying.ts     # Polling, visibility handling, now-playing detection
     useSetlistSongs.ts         # Supabase realtime set list (add/remove/reorder)
+    useExtensionNowPlaying.ts  # Supabase realtime row fed by the browser extension (?mode=extension)
     useSongHistory.ts          # Supabase song_play_history (log a play, fetch history)
     useSimilarTracks.ts        # Last.fm track.getsimilar, for the Suggest Similar modal
     useDominantColor.ts        # Canvas-based dominant color extraction
@@ -146,6 +179,7 @@ src/
     TrackInfo.tsx              # Title/artist crossfade + marquee
     PlaybackStatusIndicator.tsx # Animated bars / paused / offline icons
     NowPlayingWidget.tsx       # Glassmorphism card, composes all subcomponents
+    NowPlayingProgress.tsx     # Glowing progress bar + elapsed/total time (extension mode)
     BlurredArtBackground.tsx   # Blurred/scaled art fill, shared by all card widgets
     NoThumbnailCard.tsx        # Card shell for widgets with no thumbnail (Countdown, Stream Banner)
     RediscoverPanel.tsx        # Set list history grouped into "haven't played in a while"
@@ -153,11 +187,13 @@ src/
   pages/
     UpNextOverlay.tsx          # OBS overlay — reads set list, respects ?mode=setlist
     UpNextControl.tsx          # Set list builder control panel
+    NowPlayingControl.tsx      # Extension-mode status, preview and clear (behind the TOTP gate)
     CountdownOverlay.tsx       # OBS overlay — ticking countdown card
     CountdownControl.tsx       # Countdown control panel
     StreamBannerOverlay.tsx    # OBS overlay — persistent LIVE banner
     StreamBannerControl.tsx    # Stream banner control panel
-  App.tsx                      # Routes; NowPlayingPage splits on ?mode=setlist
+  App.tsx                      # Routes; NowPlayingPage splits on ?mode=setlist / extension
+extension/                     # Chrome extension (MV3, no build): content.js scrapes, background.js writes to Supabase
 ```
 
 ## Tech Stack

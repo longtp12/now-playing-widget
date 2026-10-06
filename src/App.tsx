@@ -3,12 +3,14 @@ import "./App.css";
 import { RequireAuth } from "./components/RequireAuth";
 import { NowPlayingWidget } from "./components/NowPlayingWidget";
 import { useLastFmNowPlaying } from "./hooks/useLastFmNowPlaying";
+import { useExtensionNowPlaying } from "./hooks/useExtensionNowPlaying";
 import { useSetlistSongs } from "./hooks/useSetlistSongs";
 import { getVisibleSongs } from "./lib/setlistIO";
 import { UpNextOverlay } from "./pages/UpNextOverlay";
 import { UpNextControl } from "./pages/UpNextControl";
 import { QueueStripOverlay } from "./pages/QueueStripOverlay";
 import { GuestSpotlightOverlay } from "./pages/GuestSpotlightOverlay";
+import { NowPlayingControl } from "./pages/NowPlayingControl";
 import { GuestSpotlightControl } from "./pages/GuestSpotlightControl";
 import { CountdownOverlay } from "./pages/CountdownOverlay";
 import { CountdownControl } from "./pages/CountdownControl";
@@ -70,11 +72,30 @@ function NowPlayingSetlistView({ widgetStyle }: { widgetStyle: WidgetStyle }) {
   );
 }
 
+// ── Now Playing: browser-extension mode (?mode=extension) ─────────────────────
+// Last.fm polling is NOT started — the extension in extension/ pushes what is playing
+// in YouTube / YouTube Music (including position and duration) to Supabase.
+function NowPlayingExtensionView({ widgetStyle }: { widgetStyle: WidgetStyle }) {
+  const { track, isLoading, error } = useExtensionNowPlaying();
+  return (
+    <div className={pageClass(widgetStyle)}>
+      <NowPlayingWidget
+        track={track}
+        isLoading={isLoading}
+        error={error}
+        style={widgetStyle}
+        emptyHint="Waiting for the extension…"
+      />
+    </div>
+  );
+}
+
 function NowPlayingPage() {
   const params = new URLSearchParams(window.location.search);
   // ?style=  → visual variant (default | compact | overlay)
   const widgetStyle = (params.get("style") ?? "default") as WidgetStyle;
   // ?mode=setlist → source from set list instead of Last.fm
+  // ?mode=extension → source from the browser extension (YouTube / YouTube Music)
   const mode = params.get("mode") ?? "";
 
   return (
@@ -82,6 +103,8 @@ function NowPlayingPage() {
       <style>{`html, body { background: transparent !important; }`}</style>
       {mode === "setlist" ? (
         <NowPlayingSetlistView widgetStyle={widgetStyle} />
+      ) : mode === "extension" ? (
+        <NowPlayingExtensionView widgetStyle={widgetStyle} />
       ) : (
         <NowPlayingDefaultView widgetStyle={widgetStyle} />
       )}
@@ -93,6 +116,14 @@ function App() {
   return (
     <Routes>
       <Route path="/" element={<NowPlayingPage />} />
+      <Route
+        path="/now-playing/control"
+        element={
+          <RequireAuth>
+            <NowPlayingControl />
+          </RequireAuth>
+        }
+      />
       <Route path="/up-next" element={<UpNextOverlay />} />
       <Route
         path="/up-next/control"

@@ -28,6 +28,14 @@ export interface NowPlayingTrack {
   /** Verified non-placeholder artwork URL, or null when artwork is unavailable. */
   artworkUrl: string | null;
   status: PlaybackStatus;
+  /** Playback position at the moment the data arrived. Only the extension source provides it. */
+  positionMs?: number;
+  /** Local `Date.now()` at which `positionMs` was true; the widget ticks forward from here. */
+  positionAt?: number;
+  /** Track length, or undefined for live streams / sources that don't know it. */
+  durationMs?: number;
+  /** 1 = normal speed. Used to interpolate the position between updates. */
+  playbackRate?: number;
 }
 
 export interface UseLastFmNowPlayingResult {
