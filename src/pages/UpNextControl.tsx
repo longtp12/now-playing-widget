@@ -171,6 +171,69 @@ function ToolbarButton({
   );
 }
 
+/**
+ * Toolbar button with a hover/focus dropdown of alternative actions. Clicking the button itself
+ * runs `onClick` (the default action); the menu is only for the alternatives. The wrapper's
+ * top padding bridges the gap so the pointer can travel from button to menu without closing it.
+ */
+function ToolbarMenuButton({
+  icon,
+  label,
+  title,
+  onClick,
+  disabled,
+  options,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  title: string;
+  onClick: () => void;
+  disabled?: boolean;
+  options: { label: string; title: string; onSelect: () => void; disabled?: boolean }[];
+}) {
+  const tone = disabled
+    ? 'border-white/[0.12] bg-transparent text-[#444] cursor-default'
+    : 'border-white/[0.12] bg-transparent text-[#aaa] cursor-pointer';
+  return (
+    <div className="group relative">
+      <Tooltip label={title}>
+        <button
+          onClick={onClick}
+          disabled={disabled}
+          aria-label={title}
+          aria-haspopup="menu"
+          className={`flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-[5px] border px-3 text-xs whitespace-nowrap sm:h-[26px] ${tone}`}
+        >
+          {icon}
+          <span>{label}</span>
+          <ChevronDown size={12} />
+        </button>
+      </Tooltip>
+      <div
+        role="menu"
+        className="invisible absolute top-full left-0 z-50 min-w-full pt-1 opacity-0 transition-opacity group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100"
+      >
+        <div className="flex flex-col gap-0.5 rounded-lg border border-white/10 bg-[#18181b] p-1 shadow-xl">
+          {options.map((o) => (
+            <button
+              key={o.label}
+              role="menuitem"
+              title={o.title}
+              onClick={o.onSelect}
+              disabled={o.disabled}
+              className={`rounded-md px-2.5 py-1.5 text-left text-xs whitespace-nowrap ${
+                o.disabled ? 'cursor-default text-[#444]' : 'cursor-pointer text-[#ccc] hover:bg-white/5'
+              }`}
+            >
+              {o.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 const IMPORT_BTN = 'cursor-pointer rounded-md border-none px-3.5 py-1.5 text-xs font-semibold text-white';
 
 const EDIT_INPUT =
@@ -727,6 +790,15 @@ export function UpNextControl() {
     ]);
   }
 
+  const byArtist = (a: SetlistSong, b: SetlistSong) =>
+    a.artist.localeCompare(b.artist, undefined, { sensitivity: 'base' });
+  const canSortByArtist = songs.some((s, i) => i > 0 && byArtist(songs[i - 1], s) > 0);
+
+  // Array.prototype.sort is stable, so songs by the same artist keep their current order.
+  function handleSortByArtist() {
+    void replaceSongs([...songs].sort(byArtist));
+  }
+
   function practiceButtonLabel(): string {
     if (!resolving && generatedUrl) return 'Practice on YouTube';
     if (!resolving) return 'Generate YouTube Link';
@@ -882,12 +954,26 @@ export function UpNextControl() {
           active={allSecret}
           accent="gold"
         />
-        <ToolbarButton
+        <ToolbarMenuButton
           icon={<ArrowUpToLine size={14} />}
           label="Reorganize"
           title="Move all enabled (non-secret) songs to the top, keeping their order"
           onClick={handleReorganize}
           disabled={!canReorganize}
+          options={[
+            {
+              label: 'Enabled songs first',
+              title: 'Move all enabled (non-secret) songs to the top, keeping their order',
+              onSelect: handleReorganize,
+              disabled: !canReorganize,
+            },
+            {
+              label: 'By artist name',
+              title: 'Sort the whole set list A–Z by artist, keeping the order within each artist',
+              onSelect: handleSortByArtist,
+              disabled: !canSortByArtist,
+            },
+          ]}
         />
         <ToolbarButton
           icon={generatedUrl ? <Play size={14} /> : <ListVideo size={14} />}
