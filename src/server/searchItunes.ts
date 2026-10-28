@@ -20,8 +20,21 @@ async function fetchStorefront(term: string, country?: string): Promise<ItunesRa
   url.searchParams.set('limit', '25');
   if (country) url.searchParams.set('country', country);
 
-  const upstream = await fetch(url.toString());
-  if (!upstream.ok) throw new Error('Upstream search failed');
+  const upstream = await fetch(url.toString(), {
+    headers: {
+      // Vercel's serverless IPs have no User-Agent by default on Node's fetch,
+      // which Apple's edge (Akamai) is more likely to rate-limit/403 as bot
+      // traffic than a browser-shaped request. This mirrors a real browser.
+      'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36',
+      Accept: 'application/json, text/javascript, */*',
+    },
+  });
+  if (!upstream.ok) {
+    const body = await upstream.text().catch(() => '');
+    console.error(`iTunes search upstream ${upstream.status} ${upstream.statusText}: ${body.slice(0, 500)}`);
+    throw new Error(`Upstream search failed with status ${upstream.status}`);
+  }
   const data = (await upstream.json()) as { results?: unknown };
   return Array.isArray(data.results)
     ? data.results.filter((track: ItunesRawResult) => track.kind === 'song')
@@ -49,7 +62,8 @@ export async function searchItunes(
     const seenIds = new Set(primary.map((track) => track.trackId));
     const results = [...primary, ...alt.filter((track) => !seenIds.has(track.trackId))];
     return { resultCount: results.length, results };
-  } catch {
+  } catch (err) {
+    console.error('searchItunes failed:', err instanceof Error ? err.message : err);
     return { error: 'Upstream search failed', status: 502 };
   }
 }
