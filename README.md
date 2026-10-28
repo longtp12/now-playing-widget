@@ -175,13 +175,15 @@ scripts/
   totp-setup.mjs               # Generates TOTP_SECRET / SESSION_SECRET (npm run totp:setup)
 supabase/
   schema.sql                   # All tables, RLS policies and realtime publications
+  migrate-multiple-setlists.sql # One-off upgrade for databases created before multiple set lists
 src/
   types/                       # lastfm, upnext (SetlistSong, ItunesTrack), countdown, streamBanner
   hooks/
     useLastFmNowPlaying.ts     # Polling, visibility handling, now-playing detection
     useExtensionNowPlaying.ts  # Supabase realtime row fed by the browser extension (?mode=extension)
-    useSetlistSongs.ts         # Supabase realtime set list (add/remove/reorder/replace)
-    useSongHistory.ts          # Supabase song_play_history (log a play, fetch history)
+    useSetlistSongs.ts         # Supabase realtime live set list (add/remove/reorder/replace)
+    useSetlists.ts             # Manage set lists: switch the live one, create/duplicate/rename/delete
+    useSongHistory.ts          # Supabase song_play_history for one set list (log a play, fetch history)
     useSimilarTracks.ts        # Last.fm track.getsimilar, for the Suggest Similar modal
     useGenerateSetlist.ts      # Draft set list from seeds (Last.fm + history)
     useYoutubePlaylistLink.ts  # "Practice on YouTube" playlist link
@@ -250,6 +252,7 @@ Shows an upcoming track overlay in OBS, controlled privately from any device via
 
 1. Go to [supabase.com](https://supabase.com) → New project.
 2. Open the **SQL Editor** and paste + run the contents of `supabase/schema.sql`.
+   *(Already have a project from before multiple set lists? Run `supabase/migrate-multiple-setlists.sql` once instead. Your current list becomes "Main" and stays live.)*
 3. From **Settings → API**, copy:
    - **Project URL** → `VITE_SUPABASE_URL`
    - **anon public** key → `VITE_SUPABASE_PUBLISHABLE_KEY` *(never use the service_role key)*
@@ -306,9 +309,15 @@ The page can be installed as a standalone app on a phone or tablet ("Add to Home
 
 **Generate YouTube Link** matches each song to a YouTube video (through the YouTube Data API, so it needs `VITE_YOUTUBE_API_KEY`) and builds a temporary, anonymous playlist you can open with **Practice on YouTube**. Each row shows its matched video ID, a **Play** button for that one tutorial, and **Skip** to leave a song out.
 
+### Multiple set lists
+
+Keep several named set lists (one per show, say) and swap the live one from the **Live set list** picker at the top of the control panel. Swapping is immediate: the OBS overlays switch to the chosen list as soon as you pick it, and the previous list stays saved, so swapping back undoes a mis-tap. The control panel always edits the live list. To prepare another list, swap to it.
+
+The **⋮** menu next to the picker creates, duplicates (songs only, not history), renames and deletes lists. Deleting the live list makes the next list live and removes its play history too; the last list can't be deleted. Songs marked **Done** leave the list they were played from, so duplicate a list first if you want to keep a pristine template.
+
 ### 6. Set list history & suggestions
 
-The same SQL Editor step above also creates `song_play_history` — run the updated `supabase/schema.sql` (or just the new `song_play_history` block, if you already have the other tables) to enable this.
+The same SQL Editor step above also creates `song_play_history` — run the updated `supabase/schema.sql` (or just the new `song_play_history` block, if you already have the other tables) to enable this. History belongs to the set list a song was played from, so Rediscover and Generate only draw on the live list's history.
 
 **Done → build history automatically**
 

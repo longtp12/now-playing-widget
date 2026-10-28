@@ -61,13 +61,15 @@ function Checkbox({
 }
 
 export function GenerateSetlistPanel({
+  listId,
   currentSongs,
   onReplaceSongs,
 }: {
+  readonly listId: number | null;
   readonly currentSongs: SetlistSong[];
   readonly onReplaceSongs: (next: SetlistSong[]) => Promise<void>;
 }) {
-  const { status, progress, draft, notes, error, generate, removeFromDraft, reset } = useGenerateSetlist();
+  const { status, progress, draft, notes, error, generate, removeFromDraft, reset } = useGenerateSetlist(listId);
 
   const [seeds, setSeeds] = useState<Seed[]>([]);
   const [addMode, setAddMode] = useState<'song' | 'artist' | null>(null);

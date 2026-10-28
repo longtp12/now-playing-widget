@@ -23,6 +23,7 @@ For any new or modified UI code, style with Tailwind utility classes in `classNa
 
 ## Set list conventions
 
-- The live list is a single Supabase row (`setlist_songs`, id 1). Apply multi-song changes with one `replaceSongs(...)` call. Never loop `addSong`: each call closes over a stale `songs` snapshot and the writes overwrite each other.
+- There are several named lists, one `setlist_songs` row each. `setlist_active` (id 1) points at the live one, and swapping it changes the OBS overlays immediately. `useSetlistSongs()` always reads and writes the live list; `useSetlists()` manages the lists. Play history (`song_play_history`) is scoped by `setlist_id`: pass `listId` to `useSongHistory`.
+- Apply multi-song changes with one `replaceSongs(...)` call. Never loop `addSong`: each call closes over a stale `songs` snapshot and the writes overwrite each other.
 - Dedupe songs with `songKey()` from `src/lib/rediscoverIO.ts`.
 - Anything that changes the live list also changes the OBS overlays immediately; put a review/confirm step in front of bulk replaces.

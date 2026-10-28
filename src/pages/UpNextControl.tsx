@@ -18,6 +18,7 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useSetlistSongs } from '../hooks/useSetlistSongs';
+import { useSetlists } from '../hooks/useSetlists';
 import { usePwaPageMeta } from '../hooks/usePwaPageMeta';
 import { useTrackSearch, type SearchStore } from '../hooks/useTrackSearch';
 import { useSongHistory } from '../hooks/useSongHistory';
@@ -28,6 +29,7 @@ import { upgradeArtUrl } from '../lib/setlistIO';
 import { SimilarTracksModal } from '../components/SimilarTracksModal';
 import { RediscoverPanel } from '../components/RediscoverPanel';
 import { GenerateSetlistPanel } from '../components/GenerateSetlistPanel';
+import { SetlistSwitcher } from '../components/SetlistSwitcher';
 import { Tooltip } from '../components/Tooltip';
 import { isLocalHostname } from '../lib/isLocalHostname';
 import { RowOverflowMenu, RowMenuItem } from '../components/RowOverflowMenu';
@@ -611,7 +613,8 @@ export function UpNextControl() {
 
   const [query, setQuery] = useState('');
   const [searchStore, setSearchStore] = useState<SearchStore>('gb');
-  const { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs, replaceSongs, toggleSecret, setAllSecret, updateSong, batchUpdateVideoIds, refresh } = useSetlistSongs();
+  const { songs, listId, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs, replaceSongs, toggleSecret, setAllSecret, updateSong, batchUpdateVideoIds, refresh } = useSetlistSongs();
+  const { lists, activeId, switchList, createList, duplicateList, renameList, deleteList, refresh: refreshLists } = useSetlists();
   // Same song the Now Playing overlay shows: the first one that is not secret.
   const currentSongId = getVisibleSongs(songs)[0]?.id ?? null;
 
@@ -621,7 +624,7 @@ export function UpNextControl() {
   async function handleRefresh() {
     setRefreshing(true);
     try {
-      await refresh();
+      await Promise.all([refresh(), refreshLists()]);
     } finally {
       setRefreshing(false);
     }
@@ -632,7 +635,7 @@ export function UpNextControl() {
   const [editingId, setEditingId] = useState<string | null>(null);
 
   // Set List History — "Done" button state
-  const { logSongPlayed } = useSongHistory();
+  const { logSongPlayed } = useSongHistory(listId);
   const [doneIds, setDoneIds] = useState<Set<string>>(new Set());
   const [doneErrors, setDoneErrors] = useState<Record<string, string>>({});
   const [rediscoverOpen, setRediscoverOpen] = useState(false);
@@ -705,6 +708,16 @@ export function UpNextControl() {
   }, [videoIdKey]); // intentionally omit `generatedUrl` and `songs` — only fire on ID changes
   const [youtubeFailed, setYoutubeFailed] = useState<SetlistSong[]>([]);
   const [youtubeError, setYoutubeError] = useState<string | null>(null);
+
+  // Swapping lists: drop everything that described the previous list.
+  useEffect(() => {
+    setEditingId(null);
+    setGeneratedUrl(null);
+    setYoutubeFailed([]);
+    setYoutubeError(null);
+    setPendingImport(null);
+    setImportError(null);
+  }, [listId]);
 
   async function handleGenerateLink() {
     if (songs.length === 0) {
@@ -843,9 +856,19 @@ export function UpNextControl() {
         </div>
       </div>
 
+      <SetlistSwitcher
+        lists={lists}
+        activeId={activeId}
+        onSwitch={switchList}
+        onCreate={createList}
+        onDuplicate={duplicateList}
+        onRename={renameList}
+        onDelete={deleteList}
+      />
+
       {/* Helper note */}
       <p className="mb-[22px] text-xs leading-normal text-[#666]">
-        This list always feeds the <strong className="text-[#888]">Up Next</strong> overlay.
+        The live list always feeds the <strong className="text-[#888]">Up Next</strong> overlay.
         It also feeds the <strong className="text-[#888]">Now Playing</strong> overlay when that
         URL includes <code className="text-[#aaa]">?mode=setlist</code>.
       </p>
@@ -1007,14 +1030,14 @@ export function UpNextControl() {
       {/* Generate panel */}
       {generateOpen && (
         <div className="mb-3.5">
-          <GenerateSetlistPanel currentSongs={songs} onReplaceSongs={replaceSongs} />
+          <GenerateSetlistPanel key={listId ?? 'loading'} listId={listId} currentSongs={songs} onReplaceSongs={replaceSongs} />
         </div>
       )}
 
       {/* Rediscover panel */}
       {rediscoverOpen && (
         <div className="mb-3.5">
-          <RediscoverPanel currentSongs={songs} onAddSong={addSong} />
+          <RediscoverPanel key={listId ?? 'loading'} listId={listId} currentSongs={songs} onAddSong={addSong} />
         </div>
       )}
 

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '../lib/supabaseClient';
 import type { SetlistSong } from '../types/upnext';
 
@@ -6,6 +6,8 @@ type ConnectionStatus = 'connecting' | 'subscribed' | 'error';
 
 export interface UseSetlistSongsResult {
   songs: SetlistSong[];
+  /** Id of the live set list these songs belong to; null until the first fetch lands. */
+  listId: number | null;
   connectionStatus: ConnectionStatus;
   addSong: (song: Omit<SetlistSong, 'id'>) => Promise<void>;
   removeSong: (id: string) => Promise<void>;
@@ -45,38 +47,67 @@ function generateId(): string {
   });
 }
 
+/** The songs and the list they belong to travel together so a write can never mix the two. */
+interface ListState {
+  listId: number | null;
+  songs: SetlistSong[];
+}
+
 export function useSetlistSongs(): UseSetlistSongsResult {
-  const [songs, setSongs] = useState<SetlistSong[]>([]);
+  const [{ listId, songs }, setList] = useState<ListState>({ listId: null, songs: [] });
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('connecting');
   // Bumped by refresh() to force the realtime-subscription effect below to tear down
   // and recreate the channel — iOS can leave the websocket dead after backgrounding.
   const [reconnectTick, setReconnectTick] = useState(0);
+  // The most recent active list id we know of. Realtime handlers compare against this
+  // rather than state so an in-flight swap can't make them drop the new list's updates.
+  const targetListIdRef = useRef<number | null>(null);
 
-  const fetchSongs = useCallback(async () => {
+  const fetchList = useCallback(async (id: number) => {
+    targetListIdRef.current = id;
     const { data, error } = await supabase
       .from('setlist_songs')
       .select('songs')
-      .eq('id', 1)
+      .eq('id', id)
       .single();
     if (error) { console.error('[useSetlistSongs] fetch failed:', error); return; }
-    if (data) setSongs(data.songs as SetlistSong[]);
+    // A newer swap arrived while this was in flight — let that fetch win.
+    if (data && targetListIdRef.current === id) setList({ listId: id, songs: data.songs as SetlistSong[] });
   }, []);
+
+  const fetchActive = useCallback(async () => {
+    const { data, error } = await supabase
+      .from('setlist_active')
+      .select('setlist_id')
+      .eq('id', 1)
+      .single();
+    if (error) { console.error('[useSetlistSongs] active list fetch failed:', error); return; }
+    if (data) await fetchList(data.setlist_id as number);
+  }, [fetchList]);
 
   // Fetch current songs on mount
   useEffect(() => {
-    fetchSongs();
-  }, [fetchSongs]);
+    fetchActive();
+  }, [fetchActive]);
 
-  // Subscribe to realtime so overlays update instantly when the control panel writes
+  // Subscribe to realtime so overlays update instantly when the control panel writes or swaps lists
   useEffect(() => {
     const channel = supabase
       .channel(`setlist_songs_realtime_${reconnectTick}`)
       .on(
         'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'setlist_active' },
+        (payload) => {
+          fetchList((payload.new as { setlist_id: number }).setlist_id);
+        }
+      )
+      .on(
+        'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'setlist_songs' },
         (payload) => {
-          const row = payload.new as { songs: SetlistSong[] };
-          setSongs(row.songs);
+          const row = payload.new as { id: number; songs: SetlistSong[] };
+          // Edits to lists that aren't live don't concern this view.
+          if (row.id === targetListIdRef.current) setList({ listId: row.id, songs: row.songs });
         }
       )
       .subscribe((status) => {
@@ -86,39 +117,41 @@ export function useSetlistSongs(): UseSetlistSongsResult {
       });
 
     return () => { supabase.removeChannel(channel); };
-  }, [reconnectTick]);
+  }, [reconnectTick, fetchList]);
 
   const refresh = useCallback(async () => {
     setConnectionStatus('connecting');
-    await fetchSongs();
+    await fetchActive();
     setReconnectTick((t) => t + 1);
-  }, [fetchSongs]);
+  }, [fetchActive]);
 
   /**
-   * Write the full array back in one update — all mutations go through here.
-   * Throws on failure so callers that need to know (e.g. the Done button's
-   * log-then-remove sequence) can surface an inline error instead of assuming success.
+   * Optimistically show `next`, then write the full array back in one update — all
+   * mutations go through here. Throws on failure so callers that need to know (e.g.
+   * the Done button's log-then-remove sequence) can surface an inline error instead of
+   * assuming success. `listId` comes from the same render as the `songs` the caller
+   * derived `next` from, so a swap landing mid-edit can't write one list's songs into another.
    */
   const updateSongs = useCallback(async (next: SetlistSong[]) => {
+    if (listId === null) throw new Error('Set list not loaded yet');
+    setList((prev) => (prev.listId === listId ? { listId, songs: next } : prev));
     const { error } = await supabase
       .from('setlist_songs')
       .update({ songs: next })
-      .eq('id', 1);
+      .eq('id', listId);
     if (error) {
       console.error('[useSetlistSongs] update failed:', error);
       throw error;
     }
-  }, []);
+  }, [listId]);
 
   const addSong = useCallback(async (song: Omit<SetlistSong, 'id'>) => {
     const next = [...songs, { ...song, id: generateId() }];
-    setSongs(next);
     await updateSongs(next);
   }, [songs, updateSongs]);
 
   const removeSong = useCallback(async (id: string) => {
     const next = songs.filter((s) => s.id !== id);
-    setSongs(next);
     await updateSongs(next);
   }, [songs, updateSongs]);
 
@@ -127,7 +160,6 @@ export function useSetlistSongs(): UseSetlistSongsResult {
     if (idx <= 0) return;
     const next = [...songs];
     [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
-    setSongs(next);
     await updateSongs(next);
   }, [songs, updateSongs]);
 
@@ -136,7 +168,6 @@ export function useSetlistSongs(): UseSetlistSongsResult {
     if (idx < 0 || idx >= songs.length - 1) return;
     const next = [...songs];
     [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
-    setSongs(next);
     await updateSongs(next);
   }, [songs, updateSongs]);
   
@@ -146,19 +177,16 @@ export function useSetlistSongs(): UseSetlistSongsResult {
   const next = [...songs];
   const [song] = next.splice(idx, 1);
   next.unshift(song);
-  setSongs(next);
   await updateSongs(next);
 }, [songs, updateSongs]);
 
   const reorderSongs = useCallback(async (newOrderedIds: string[]) => {
     const songMap = new Map(songs.map((s) => [s.id, s]));
     const next = newOrderedIds.map((id) => songMap.get(id)).filter((s): s is SetlistSong => s !== undefined);
-    setSongs(next);
     await updateSongs(next);
   }, [songs, updateSongs]);
 
   const replaceSongs = useCallback(async (next: SetlistSong[]) => {
-    setSongs(next);
     await updateSongs(next);
   }, [updateSongs]);
 
@@ -166,13 +194,11 @@ export function useSetlistSongs(): UseSetlistSongsResult {
     const next = songs.map((s) =>
       s.id === id ? { ...s, isSecret: !(s.isSecret ?? false) } : s
     );
-    setSongs(next);
     await updateSongs(next);
   }, [songs, updateSongs]);
 
   const setAllSecret = useCallback(async (isSecret: boolean) => {
     const next = songs.map((s) => ({ ...s, isSecret }));
-    setSongs(next);
     await updateSongs(next);
   }, [songs, updateSongs]);
 
@@ -180,7 +206,6 @@ export function useSetlistSongs(): UseSetlistSongsResult {
     const next = songs.map((s) =>
       s.id === id ? { ...s, ...updates } : s
     );
-    setSongs(next);
     await updateSongs(next);
   }, [songs, updateSongs]);
 
@@ -195,9 +220,8 @@ export function useSetlistSongs(): UseSetlistSongsResult {
     const next = songs.map((s) =>
       resolvedMap.has(s.id) ? { ...s, youtubeVideoId: resolvedMap.get(s.id) } : s
     );
-    setSongs(next);
     await updateSongs(next);
   }, [songs, updateSongs]);
 
-  return { songs, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs, replaceSongs, toggleSecret, setAllSecret, updateSong, batchUpdateVideoIds, refresh };
+  return { songs, listId, connectionStatus, addSong, removeSong, moveSongUp, moveSongDown, moveSongFirst, reorderSongs, replaceSongs, toggleSecret, setAllSecret, updateSong, batchUpdateVideoIds, refresh };
 }

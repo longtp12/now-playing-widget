@@ -29,21 +29,29 @@ export interface UseSongHistoryResult {
   getHistory: (limit?: number) => Promise<SongPlayHistoryEntry[]>;
 }
 
-export function useSongHistory(): UseSongHistoryResult {
+/**
+ * History is scoped to one set list: pass the id of the list the songs are played from
+ * (null while it is still loading). Passed in rather than looked up so a Done click can't
+ * be logged against a list that was swapped in a moment later.
+ */
+export function useSongHistory(listId: number | null): UseSongHistoryResult {
   const logSongPlayed = useCallback(async (song: SetlistSong) => {
+    if (listId === null) throw new Error('Set list not loaded yet');
     const { error } = await supabase
       .from('song_play_history')
-      .insert({ title: song.title, artist: song.artist, art_url: song.artUrl });
+      .insert({ setlist_id: listId, title: song.title, artist: song.artist, art_url: song.artUrl });
     if (error) {
       console.error('[useSongHistory] insert failed:', error);
       throw error;
     }
-  }, []);
+  }, [listId]);
 
   const getHistory = useCallback(async (limit = 300): Promise<SongPlayHistoryEntry[]> => {
+    if (listId === null) return [];
     const { data, error } = await supabase
       .from('song_play_history')
       .select('id, played_at, title, artist, art_url')
+      .eq('setlist_id', listId)
       .order('played_at', { ascending: false })
       .limit(limit);
     if (error) {
@@ -51,7 +59,7 @@ export function useSongHistory(): UseSongHistoryResult {
       throw error;
     }
     return (data as SongPlayHistoryRow[]).map(rowToEntry);
-  }, []);
+  }, [listId]);
 
   return { logSongPlayed, getHistory };
 }

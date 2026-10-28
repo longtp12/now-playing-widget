@@ -1,9 +1,3 @@
-export interface UpNextState {
-  title: string | null;
-  artist: string | null;
-  artUrl: string | null;
-}
-
 export interface GuestSpotlightState {
   /** Creator's display name. */
   displayName: string | null;

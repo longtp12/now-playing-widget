@@ -66,8 +66,9 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
-export function useGenerateSetlist(): UseGenerateSetlistResult {
-  const { getHistory } = useSongHistory();
+/** `listId` scopes the play history used to rank/exclude songs to the live set list. */
+export function useGenerateSetlist(listId: number | null): UseGenerateSetlistResult {
+  const { getHistory } = useSongHistory(listId);
   const [status, setStatus] = useState<GenerateStatus>('idle');
   const [progress, setProgress] = useState<string | null>(null);
   const [draft, setDraft] = useState<DraftSong[]>([]);

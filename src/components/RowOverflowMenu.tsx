@@ -3,16 +3,34 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { MoreVertical } from 'lucide-react';
 
+interface PopoverTriggerProps {
+  readonly ref: React.RefObject<HTMLButtonElement | null>;
+  readonly onClick: () => void;
+  readonly open: boolean;
+}
+
 /**
- * Tap-triggered overflow menu for secondary row actions on narrow screens.
- * Unlike Tooltip (hover/focus only — no-op on touch), this opens on click/tap
- * and closes on outside pointerdown or Escape.
+ * Tap-triggered popover menu. Unlike Tooltip (hover/focus only — no-op on touch), this opens
+ * on click/tap and closes on outside pointerdown, Escape or picking an item. The caller supplies
+ * the trigger button so the same popover serves the ⋮ overflow menu and pickers with a label.
  */
-export function RowOverflowMenu({ children }: { readonly children: React.ReactNode }) {
+export function PopoverMenu({
+  renderTrigger,
+  align = 'right',
+  matchTriggerWidth = false,
+  children,
+}: {
+  readonly renderTrigger: (props: PopoverTriggerProps) => React.ReactNode;
+  /** Which edge of the trigger the menu lines up with. */
+  readonly align?: 'left' | 'right';
+  /** Make the menu at least as wide as the trigger (for pickers). */
+  readonly matchTriggerWidth?: boolean;
+  readonly children: React.ReactNode;
+}) {
   const btnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const [pos, setPos] = useState<{ x: number; y: number; width: number } | null>(null);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -35,23 +53,14 @@ export function RowOverflowMenu({ children }: { readonly children: React.ReactNo
   function toggle() {
     if (!open) {
       const r = btnRef.current?.getBoundingClientRect();
-      if (r) setPos({ x: r.right, y: r.bottom + 6 });
+      if (r) setPos({ x: align === 'right' ? r.right : r.left, y: r.bottom + 6, width: r.width });
     }
     setOpen((v) => !v);
   }
 
   return (
     <>
-      <button
-        ref={btnRef}
-        onClick={toggle}
-        aria-label="More actions"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        className="inline-flex size-10 shrink-0 items-center justify-center rounded-md border border-white/10 text-[#888] active:bg-white/5"
-      >
-        <MoreVertical size={16} />
-      </button>
+      {renderTrigger({ ref: btnRef, onClick: toggle, open })}
       {createPortal(
         <AnimatePresence>
           {open && pos && (
@@ -62,8 +71,14 @@ export function RowOverflowMenu({ children }: { readonly children: React.ReactNo
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -2, scale: 0.98 }}
               transition={{ duration: 0.12 }}
-              style={{ left: pos.x, top: pos.y, translateX: '-100%' }}
-              className="fixed z-[1000] flex min-w-[190px] flex-col gap-0.5 rounded-lg border border-white/10 bg-[#18181b] p-1.5 shadow-xl"
+              // Position and width are measured from the trigger at open time.
+              style={{
+                left: pos.x,
+                top: pos.y,
+                minWidth: matchTriggerWidth ? pos.width : undefined,
+                translateX: align === 'right' ? '-100%' : undefined,
+              }}
+              className="fixed z-[1000] flex max-h-[60vh] min-w-[190px] flex-col gap-0.5 overflow-y-auto rounded-lg border border-white/10 bg-[#18181b] p-1.5 shadow-xl"
               onClick={() => setOpen(false)}
             >
               {children}
@@ -73,6 +88,28 @@ export function RowOverflowMenu({ children }: { readonly children: React.ReactNo
         document.body,
       )}
     </>
+  );
+}
+
+/** The ⋮ button that opens secondary row actions on narrow screens. */
+export function RowOverflowMenu({ children }: { readonly children: React.ReactNode }) {
+  return (
+    <PopoverMenu
+      renderTrigger={({ ref, onClick, open }) => (
+        <button
+          ref={ref}
+          onClick={onClick}
+          aria-label="More actions"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          className="inline-flex size-10 shrink-0 items-center justify-center rounded-md border border-white/10 text-[#888] active:bg-white/5"
+        >
+          <MoreVertical size={16} />
+        </button>
+      )}
+    >
+      {children}
+    </PopoverMenu>
   );
 }
 

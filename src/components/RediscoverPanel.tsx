@@ -20,13 +20,16 @@ const ELLIPSIS = 'overflow-hidden text-ellipsis whitespace-nowrap';
 const EMPTY_STATE = 'py-4 text-center text-xs text-[#555]';
 
 export function RediscoverPanel({
+  listId,
   currentSongs,
   onAddSong,
 }: {
+  /** Live set list; history is read from, and Rediscover only offers songs played in, this list. */
+  readonly listId: number | null;
   readonly currentSongs: SetlistSong[];
   readonly onAddSong: (song: Omit<SetlistSong, 'id'>) => Promise<void>;
 }) {
-  const { getHistory } = useSongHistory();
+  const { getHistory } = useSongHistory(listId);
   const [history, setHistory] = useState<SongPlayHistoryEntry[] | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -55,8 +58,7 @@ export function RediscoverPanel({
       }
     })();
     return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [getHistory]);
 
   async function handleAdd(entry: RediscoverEntry) {
     const key = songKey(entry.title, entry.artist);
