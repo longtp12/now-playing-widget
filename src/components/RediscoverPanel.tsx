@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { RefreshCw, Search, X } from 'lucide-react';
 import { useSongHistory } from '../hooks/useSongHistory';
 import {
   REDISCOVER_PAGE_SIZE,
   REDISCOVER_SORT_LABELS,
   buildRediscoverList,
   drawRandomRanks,
+  filterRediscoverList,
   songKey,
   sortRediscoverList,
   timeAgo,
@@ -39,6 +40,7 @@ export function RediscoverPanel({
   // Random is the default; Refresh steps through the sorted pool 10 at a time.
   const [sort, setSort] = useState<RediscoverSort>('random');
   const [page, setPage] = useState(0);
+  const [query, setQuery] = useState('');
   const [ranks, setRanks] = useState<Map<string, number>>(new Map());
 
   useEffect(() => {
@@ -74,16 +76,23 @@ export function RediscoverPanel({
   }
 
   const pool = history === null ? [] : buildRediscoverList(history, currentSongs);
-  const ordered = sortRediscoverList(pool, sort, ranks);
+  const matches = filterRediscoverList(pool, query);
+  const isSearching = query.trim() !== '';
+  const ordered = sortRediscoverList(matches, sort, ranks);
   const pageCount = Math.max(1, Math.ceil(ordered.length / REDISCOVER_PAGE_SIZE));
   const safePage = Math.min(page, pageCount - 1);
   const start = safePage * REDISCOVER_PAGE_SIZE;
   const visible = ordered.slice(start, start + REDISCOVER_PAGE_SIZE);
   // Nothing new to show when everything fits on one page and the order is fixed.
-  const canRefresh = pool.length > 0 && (sort === 'random' || pageCount > 1);
+  const canRefresh = matches.length > 0 && (sort === 'random' || pageCount > 1);
 
   function handleSortChange(next: RediscoverSort) {
     setSort(next);
+    setPage(0);
+  }
+
+  function handleQueryChange(next: string) {
+    setQuery(next);
     setPage(0);
   }
 
@@ -116,6 +125,26 @@ export function RediscoverPanel({
 
       {!isLoading && !error && pool.length > 0 && (
         <>
+          <div className="relative mb-2.5">
+            <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[#666]" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => handleQueryChange(e.target.value)}
+              placeholder="Search your history by title or artist…"
+              className="w-full rounded-md border border-[#444] bg-[#252525] py-1.5 pl-8 pr-8 text-xs text-white outline-none placeholder:text-[#666]"
+            />
+            {query && (
+              <button
+                onClick={() => handleQueryChange('')}
+                title="Clear search"
+                className="absolute right-1.5 top-1/2 flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded border-0 bg-transparent p-0 text-[#888]"
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+
           <div className="mb-2.5 flex flex-wrap items-center gap-2">
             <label className="flex items-center gap-1.5 text-xs text-[#888]">
               Sort by
@@ -139,9 +168,12 @@ export function RediscoverPanel({
               Refresh
             </button>
             <span className="ml-auto text-[11px] text-[#666]">
-              {start + 1}–{start + visible.length} of {pool.length}
+              {visible.length === 0 ? '0' : `${start + 1}–${start + visible.length}`} of {matches.length}
+              {isSearching && ` (${pool.length} total)`}
             </span>
           </div>
+
+          {visible.length === 0 && <div className={EMPTY_STATE}>No songs match "{query.trim()}".</div>}
 
           <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
             {visible.map((entry) => {

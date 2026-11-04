@@ -44,7 +44,17 @@ export function buildRediscoverList(
     .sort((a, b) => new Date(a.lastPlayedAt).getTime() - new Date(b.lastPlayedAt).getTime());
 }
 
-export type RediscoverSort = 'random' | 'oldest' | 'recent' | 'title' | 'artist';
+/** Keeps entries whose title or artist contains every whitespace-separated term of `query` (case-insensitive). */
+export function filterRediscoverList(entries: RediscoverEntry[], query: string): RediscoverEntry[] {
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return entries;
+  return entries.filter((e) => {
+    const haystack = `${e.title} ${e.artist}`.toLowerCase();
+    return terms.every((t) => haystack.includes(t));
+  });
+}
+
+export type RediscoverSort ='random' | 'oldest' | 'recent' | 'title' | 'artist';
 
 export const REDISCOVER_SORT_LABELS: Record<RediscoverSort, string> = {
   random: 'Random',
