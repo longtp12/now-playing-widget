@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import {
   Check,
   Copy,
@@ -7,6 +7,7 @@ import {
   FileText,
   Film,
   ImageOff,
+  Link,
   LoaderCircle,
   Pause,
   Pencil,
@@ -20,6 +21,7 @@ import {
   SkipForward,
   Square,
   Trash2,
+  UserPen,
   X,
 } from 'lucide-react';
 import {
@@ -37,12 +39,28 @@ import {
   parseCueSheet,
   parseCueTime,
   splitArtistTitle,
+  withPreviousScenes,
   type CueDraftRow,
   type CueParseError,
   type ObsConnection,
 } from '../lib/cueSheet';
 import { VIDEO_FILE_ACCEPT, isVideoFile, readVideoChapters } from '../lib/videoChapters';
-import { mediaCursorNow, useObs, type MediaInput, type ObsStatus } from '../hooks/useObs';
+import {
+  ROOM_DURATIONS_HOURS,
+  buildInviteUrl,
+  readRoomFromHash,
+  type CueActivity,
+} from '../lib/cueRemote';
+import { supabaseConfigured } from '../lib/supabaseClient';
+import {
+  mediaCursorNow,
+  useObs,
+  type CueSource,
+  type MediaInput,
+  type ObsStatus,
+} from '../hooks/useObs';
+import { useCueRoomHost, type UseCueRoomHostResult } from '../hooks/useCueRoomHost';
+import { useCueRoomClient } from '../hooks/useCueRoomClient';
 import type { Cue, CueShow } from '../types/cue';
 
 // ── Shared styles ─────────────────────────────────────────────────────────────
@@ -72,25 +90,83 @@ function SectionLabel({ children }: { readonly children: ReactNode }) {
 
 // ── Connection status indicator ───────────────────────────────────────────────
 
+/** `host`: the streamer's panel, talking to OBS. `helper`: someone controlling it through an invite link. */
+type PanelMode = 'host' | 'helper';
+
 const DOT_COLORS: Record<ObsStatus, string> = {
   connected: 'bg-[#22c55e] shadow-[0_0_6px_#22c55e]',
   connecting: 'bg-[#eab308] shadow-[0_0_6px_#eab308]',
   error: 'bg-[#ef4444] shadow-[0_0_6px_#ef4444]',
 };
 
-const DOT_LABELS: Record<ObsStatus, string> = {
-  connected: 'OBS connected',
-  connecting: 'Connecting to OBS…',
-  error: 'OBS not connected',
+const DOT_LABELS: Record<PanelMode, Record<ObsStatus, string>> = {
+  host: {
+    connected: 'OBS connected',
+    connecting: 'Connecting to OBS…',
+    error: 'OBS not connected',
+  },
+  helper: {
+    connected: "Connected to the streamer's OBS",
+    connecting: 'Joining…',
+    error: 'Not connected',
+  },
 };
 
-function ConnectionDot({ status }: { readonly status: ObsStatus }) {
+function ConnectionDot({ status, mode }: { readonly status: ObsStatus; readonly mode: PanelMode }) {
   return (
     <span className="inline-flex items-center gap-[5px] text-xs text-[#aaa]">
       <span className={`inline-block size-2 rounded-full ${DOT_COLORS[status]}`} />
-      {DOT_LABELS[status]}
+      {DOT_LABELS[mode][status]}
     </span>
   );
+}
+
+/** A read-only URL with a copy button. */
+function CopyField({ label, value }: { readonly label: string; readonly value: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const id = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(id);
+  }, [copied]);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+    } catch {
+      // Clipboard blocked: the URL is still selectable in the field.
+    }
+  }
+  return (
+    <div className="flex items-center gap-2">
+      <span className="w-[84px] shrink-0 text-xs text-[#888]">{label}</span>
+      <input
+        readOnly
+        value={value}
+        onFocus={(e) => e.currentTarget.select()}
+        aria-label={`${label} URL`}
+        className={`${FIELD_BASE} flex-1 text-xs text-[#aaa]`}
+      />
+      <button
+        type="button"
+        onClick={() => void copy()}
+        aria-label={`Copy ${label} URL`}
+        title="Copy"
+        className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md border border-[#2a2a2a] bg-[#111] text-[#888] hover:text-white"
+      >
+        {copied ? <Check size={14} className="text-[#22c55e]" /> : <Copy size={14} />}
+      </button>
+    </div>
+  );
+}
+
+/** `21:04` — local wall-clock time, for expiry and the activity line. */
+function formatClock(ms: number, seconds = false): string {
+  return new Date(ms).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    ...(seconds ? { second: '2-digit' } : {}),
+  });
 }
 
 // ── Saved connection settings (per browser convenience only) ─────────────────
@@ -124,23 +200,28 @@ function storeConnection(conn: ObsConnection) {
 // ── Playback preferences (per browser convenience only) ──────────────────────
 
 const LEAD_IN_STORAGE_KEY = 'cueControl.leadIn';
+const AUTO_SCENE_STORAGE_KEY = 'cueControl.autoScene';
+const HELPER_NAME_STORAGE_KEY = 'cueControl.helperName';
 /** How far before a song's start a jump lands, so the song doesn't start mid-beat. */
 const LEAD_IN_MS = 2_000;
 /** How long a first click stays armed, waiting for the confirming second click. */
 const CONFIRM_MS = 3_000;
 const NUDGE_MS = 10_000;
+/** Stable stand-in while no show is loaded, so effects keyed on the cues don't re-run every render. */
+const NO_CUES: Cue[] = [];
 
-function loadLeadIn(): boolean {
+function loadFlag(key: string, fallback: boolean): boolean {
   try {
-    return localStorage.getItem(LEAD_IN_STORAGE_KEY) !== 'off';
+    const value = localStorage.getItem(key);
+    return value === null ? fallback : value === 'on';
   } catch {
-    return true;
+    return fallback;
   }
 }
 
-function storeLeadIn(on: boolean) {
+function storeFlag(key: string, on: boolean) {
   try {
-    localStorage.setItem(LEAD_IN_STORAGE_KEY, on ? 'on' : 'off');
+    localStorage.setItem(key, on ? 'on' : 'off');
   } catch {
     // Not remembering it is fine.
   }
@@ -248,6 +329,57 @@ function ArtworkInput({
   );
 }
 
+// ── Scene picker ──────────────────────────────────────────────────────────────
+
+/**
+ * OBS scene for one cue. A saved scene OBS no longer has stays selectable, flagged
+ * "(not found)" once the scene list is known, so it isn't dropped silently.
+ */
+function SceneSelect({
+  value,
+  scenes,
+  scenesKnown,
+  disabled,
+  label,
+  className,
+  onChange,
+}: {
+  readonly value: string | null;
+  readonly scenes: string[];
+  /** False while disconnected, when an empty list doesn't mean the scene is gone. */
+  readonly scenesKnown: boolean;
+  readonly disabled: boolean;
+  readonly label: string;
+  /** Layout only (width, grid placement). */
+  readonly className: string;
+  readonly onChange: (scene: string | null) => void;
+}) {
+  const unlisted = value !== null && !scenes.includes(value);
+  return (
+    <select
+      value={value ?? ''}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value || null)}
+      aria-label={label}
+      title={value ?? 'No scene change'}
+      className={`${FIELD} ${className}`}
+    >
+      <option value="">No scene change</option>
+      {unlisted && (
+        <option value={value}>
+          {value}
+          {scenesKnown ? ' (not found)' : ''}
+        </option>
+      )}
+      {scenes.map((scene) => (
+        <option key={scene} value={scene}>
+          {scene}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 // ── Cue sheet editor ──────────────────────────────────────────────────────────
 
 /** Where the rows being edited came from: an uploaded cue sheet, a video's chapters, or the live show. */
@@ -266,17 +398,22 @@ interface CueDraft {
   videoDurationMs: number | null;
 }
 
-// Mobile: time | artist | remove, with the title under the artist. From sm up: one line.
+// Mobile: time | artist | remove, with the title and then the scene under the artist.
+// From sm up: one line.
 const EDITOR_GRID =
-  'grid grid-cols-[84px_minmax(0,1fr)_32px] gap-x-2 sm:grid-cols-[96px_minmax(0,1fr)_minmax(0,1fr)_32px]';
+  'grid grid-cols-[84px_minmax(0,1fr)_32px] gap-x-2 sm:grid-cols-[96px_minmax(0,1fr)_minmax(0,1fr)_150px_32px]';
 
 function CueSheetEditor({
   rows,
   durationMs,
+  scenes,
+  scenesKnown,
   onChange,
 }: {
   readonly rows: CueDraftRow[];
   readonly durationMs: number | null;
+  readonly scenes: string[];
+  readonly scenesKnown: boolean;
   readonly onChange: (rows: CueDraftRow[]) => void;
 }) {
   const { problems } = draftRowsToCues(rows);
@@ -302,6 +439,7 @@ function CueSheetEditor({
         <span>Time</span>
         <span>Artist</span>
         <span>Title</span>
+        <span>Scene</span>
       </div>
       <ol className="m-0 mb-3 flex max-h-[420px] list-none flex-col gap-1.5 overflow-y-auto p-0">
         {rows.map((row, i) => {
@@ -333,12 +471,21 @@ function CueSheetEditor({
                 aria-label={`Title, row ${i + 1}`}
                 className={`${FIELD} col-start-2 row-start-2 w-full sm:col-start-3 sm:row-start-1`}
               />
+              <SceneSelect
+                value={row.scene}
+                scenes={scenes}
+                scenesKnown={scenesKnown}
+                disabled={false}
+                label={`OBS scene, row ${i + 1}`}
+                className="col-start-2 row-start-3 w-full sm:col-start-4 sm:row-start-1"
+                onChange={(scene) => update(row.id, { scene })}
+              />
               <button
                 type="button"
                 onClick={() => onChange(rows.filter((r) => r.id !== row.id))}
                 aria-label={`Remove row ${i + 1}`}
                 title="Remove"
-                className="col-start-3 row-start-1 flex size-8 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-[#888] hover:border-red-500/40 hover:text-red-400 sm:col-start-4"
+                className="col-start-3 row-start-1 flex size-8 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-[#888] hover:border-red-500/40 hover:text-red-400 sm:col-start-5"
               >
                 <Trash2 size={14} />
               </button>
@@ -384,23 +531,59 @@ function downloadCueSheet(name: string, cues: Cue[]) {
   URL.revokeObjectURL(url);
 }
 
-export function CueControl() {
-  const [conn, setConn] = useState<ObsConnection>(loadConnection);
-  const [portDraft, setPortDraft] = useState(String(conn.port));
-  const [passwordDraft, setPasswordDraft] = useState(conn.password);
+interface SceneRename {
+  from: string;
+  to: string;
+  /** Bumped per rename, so renaming back and forth still reaches the panel. */
+  seq: number;
+}
+
+interface CueControlPanelProps {
+  readonly mode: PanelMode;
+  readonly source: CueSource;
+  /** Top of the first section: the OBS connection form, or a helper's remote status. */
+  readonly connection: ReactNode;
+  /** The streamer's panel only: lists OBS media inputs for the source picker. */
+  readonly listMediaInputs?: () => Promise<MediaInput[]>;
+  readonly autoScene: boolean;
+  readonly onAutoSceneChange: (on: boolean) => void | Promise<void>;
+  readonly activity: CueActivity | null;
+  /** A scene renamed in OBS, so an open draft follows it. */
+  readonly renamedScene?: SceneRename | null;
+  /** Sections after the song list (the streamer's remote-helper and overlay URL sections). */
+  readonly children?: ReactNode;
+}
+
+/**
+ * The cue control panel. The streamer's copy runs on OBS directly; a helper's copy runs on
+ * the same `CueSource` shape relayed through the streamer's panel, so both share this UI.
+ */
+function CueControlPanel({
+  mode,
+  source,
+  connection,
+  listMediaInputs,
+  autoScene,
+  onAutoSceneChange,
+  activity,
+  renamedScene,
+  children,
+}: CueControlPanelProps) {
   const {
     status,
-    error,
     mediaError,
     media,
     show,
     showLoaded,
     saveShow,
-    listMediaInputs,
     mediaAction,
     seekMedia,
     nudgeMedia,
-  } = useObs(conn);
+    scenes,
+    programScene,
+    studioMode,
+    switchScene,
+  } = source;
   const connected = status === 'connected';
 
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -418,20 +601,10 @@ export function CueControl() {
     [saveShow],
   );
 
-  function applyConnection() {
-    const port = Number(portDraft);
-    const next = {
-      port: Number.isInteger(port) && port > 0 && port < 65536 ? port : DEFAULT_OBS_PORT,
-      password: passwordDraft,
-    };
-    setPortDraft(String(next.port));
-    storeConnection(next);
-    setConn(next);
-  }
-
-  // ── Video source picker ──
+  // ── Video source picker (streamer only) ──
   const [inputs, setInputs] = useState<MediaInput[]>([]);
   const refreshInputs = useCallback(async () => {
+    if (!listMediaInputs) return;
     try {
       setInputs(await listMediaInputs());
     } catch (err) {
@@ -465,7 +638,7 @@ export function CueControl() {
         origin: 'file',
         label: file.name,
         name: parsed.name || stripExtension(file.name),
-        rows: cuesToDraftRows(parsed.cues),
+        rows: withPreviousScenes(cuesToDraftRows(parsed.cues), show?.cues ?? []),
         skipped: parsed.errors,
         videoDurationMs: null,
       });
@@ -482,7 +655,10 @@ export function CueControl() {
         origin: 'video',
         label: file.name,
         name: stripExtension(file.name),
-        rows: chapters.map((c) => newDraftRow({ time: formatCueTimeExact(c.startMs), ...splitArtistTitle(c.title) })),
+        rows: withPreviousScenes(
+          chapters.map((c) => newDraftRow({ time: formatCueTimeExact(c.startMs), ...splitArtistTitle(c.title) })),
+          show?.cues ?? [],
+        ),
         skipped: [],
         videoDurationMs: durationMs,
       });
@@ -526,9 +702,21 @@ export function CueControl() {
     void save({ ...show, cues: show.cues.map((c) => (c.trackNumber === trackNumber ? { ...c, artUrl } : c)) });
   }
 
+  function saveScene(trackNumber: number, scene: string | null) {
+    if (!show) return;
+    void save({ ...show, cues: show.cues.map((c) => (c.trackNumber === trackNumber ? { ...c, scene } : c)) });
+  }
+
+  // The saved show follows a rename in LocalCueControl; an open draft follows it here.
+  useEffect(() => {
+    if (!renamedScene) return;
+    const { from, to } = renamedScene;
+    setDraft((d) => d && { ...d, rows: d.rows.map((row) => (row.scene === from ? { ...row, scene: to } : row)) });
+  }, [renamedScene]);
+
   // ── Live position ──
   useTicker(media?.state === 'playing', 250);
-  const cues = show?.cues ?? [];
+  const cues = show?.cues ?? NO_CUES;
   const cursor = media ? mediaCursorNow(media) : null;
   const currentIndex = media && media.state !== 'stopped' && cursor !== null ? currentCueIndex(cues, cursor) : -1;
   const nextCue = cursor !== null && media?.state !== 'stopped' ? cues[currentIndex + 1] : undefined;
@@ -542,7 +730,7 @@ export function CueControl() {
 
   // ── Playback control ──
   const { armed, confirm } = useConfirm();
-  const [leadIn, setLeadIn] = useState(loadLeadIn);
+  const [leadIn, setLeadIn] = useState(() => loadFlag(LEAD_IN_STORAGE_KEY, true));
   const leadInMs = leadIn ? LEAD_IN_MS : 0;
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const canControl = connected && media !== null;
@@ -564,22 +752,58 @@ export function CueControl() {
   const songIndex =
     media && media.state !== 'stopped' && cursor !== null ? currentCueIndex(cues, cursor + leadInMs + 250) : -1;
 
+  // ── Scene switching ──
+  // Runs on the streamer's panel only: not in the overlays (several are open at once and
+  // would each send the same switch), and not on a helper's panel (its commands go
+  // through the streamer's panel anyway).
+  /**
+   * The playing cue + its scene, as last handled. A switch happens when this changes:
+   * entering a cue, or picking a different scene for the cue that's playing. Changing
+   * the scene by hand in OBS doesn't change it, so a manual switch isn't undone.
+   */
+  const handledCueRef = useRef<string | null>(null);
+  const mediaState = media?.state ?? null;
+  const liveCue = currentIndex >= 0 ? cues[currentIndex] : undefined;
+  const liveCueKey = liveCue ? `${liveCue.trackNumber}:${liveCue.scene ?? ''}` : null;
+  const liveScene = liveCue?.scene ?? null;
+
+  function toggleAutoScene(on: boolean) {
+    runPlayback(async () => onAutoSceneChange(on));
+  }
+
+  const prevAutoSceneRef = useRef(autoScene);
+  useEffect(() => {
+    // Turning it on (here or from a helper's panel) applies the playing song's scene right away.
+    if (autoScene && !prevAutoSceneRef.current) handledCueRef.current = null;
+    prevAutoSceneRef.current = autoScene;
+    if (mode !== 'host') return;
+    if (mediaState === 'stopped') {
+      handledCueRef.current = null;
+      return;
+    }
+    // Paused: keep the handled cue, so resuming doesn't undo a scene changed by hand.
+    if (mediaState !== 'playing' || handledCueRef.current === liveCueKey) return;
+    handledCueRef.current = liveCueKey;
+    if (!autoScene || !liveScene || liveScene === programScene) return;
+    switchScene(liveScene).catch((err: unknown) => {
+      setPlaybackError(`Scene "${liveScene}": ${err instanceof Error ? err.message : 'OBS rejected the switch'}`);
+    });
+  }, [mode, mediaState, liveCueKey, liveScene, autoScene, programScene, switchScene]);
+
+  // The 250 ms ticker can land a switch up to a tick late; re-render right at the boundary.
+  const [, onCueBoundary] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    if (mode !== 'host' || !autoScene || media?.state !== 'playing') return;
+    const next = cues[currentIndex + 1];
+    if (!next) return;
+    const id = setTimeout(onCueBoundary, Math.max(0, next.startMs - mediaCursorNow(media)) + 20);
+    return () => clearTimeout(id);
+  }, [mode, autoScene, media, cues, currentIndex]);
+
   function togglePlay() {
     if (!media) return;
     if (media.state === 'playing') runPlayback(() => mediaAction('pause'));
     else runPlayback(() => mediaAction(media.state === 'stopped' ? 'restart' : 'play'));
-  }
-
-  // ── Overlay URLs ──
-  const [copied, setCopied] = useState<string | null>(null);
-  async function copy(url: string) {
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopied(url);
-      setTimeout(() => setCopied((cur) => (cur === url ? null : cur)), 1500);
-    } catch {
-      // Clipboard blocked: the URL is still selectable in the field.
-    }
   }
 
   return (
@@ -588,79 +812,56 @@ export function CueControl() {
       <div className="mx-auto max-w-[880px]">
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <h1 className="m-0 text-lg font-bold">Cue mode{show?.name ? ` · ${show.name}` : ''}</h1>
-          <ConnectionDot status={status} />
+          <ConnectionDot status={status} mode={mode} />
         </div>
 
-        {/* ── OBS connection ── */}
+        {/* ── OBS connection (streamer) / remote status (helper) ── */}
         <section className={PANEL}>
-          <SectionLabel>OBS connection</SectionLabel>
-          <form
-            className="flex flex-wrap items-center gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              applyConnection();
-            }}
-          >
-            <input
-              value={portDraft}
-              onChange={(e) => setPortDraft(e.target.value)}
-              inputMode="numeric"
-              aria-label="OBS WebSocket port"
-              placeholder="4455"
-              className={`${FIELD} w-[90px]`}
-            />
-            <input
-              type="password"
-              value={passwordDraft}
-              onChange={(e) => setPasswordDraft(e.target.value)}
-              aria-label="OBS WebSocket password"
-              placeholder="WebSocket password (if set)"
-              autoComplete="off"
-              className={`${FIELD} min-w-[180px] flex-1`}
-            />
-            <button type="submit" className={GHOST_BUTTON}>
-              <Plug size={14} />
-              Connect
-            </button>
-          </form>
-          {error && <p className="mt-2 text-xs text-red-400">{error}</p>}
-          <p className="mt-2 text-xs text-[#888]">
-            In OBS: Tools → WebSocket Server Settings → Enable WebSocket server. The port and password are only
-            remembered in this browser.
-          </p>
+          {connection}
 
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            <select
-              value={sourceName}
-              disabled={!connected}
-              onChange={(e) => chooseSource(e.target.value)}
-              aria-label="Show video source"
-              className={`${FIELD} min-w-[220px] flex-1`}
-            >
-              <option value="">Pick the show video source…</option>
-              {sourceMissing && <option value={sourceName}>{sourceName} (not found)</option>}
-              {inputs.map((input) => (
-                <option key={input.name} value={input.name}>
-                  {input.name} {input.kind === 'vlc_source' ? '(VLC Video Source)' : '(Media Source)'}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              disabled={!connected}
-              onClick={() => void refreshInputs()}
-              className={GHOST_BUTTON}
-              aria-label="Refresh OBS sources"
-              title="Refresh sources"
-            >
-              <RefreshCw size={14} />
-            </button>
-          </div>
-          {connected && inputs.length === 0 && (
-            <p className="mt-2 text-xs text-[#888]">
-              No Media Source or VLC Video Source in this scene collection. Add the show video in OBS as a Media
-              Source, then refresh. Window or display capture has no playback time, so it can&apos;t drive cue mode.
-            </p>
+          {listMediaInputs ? (
+            <>
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <select
+                  value={sourceName}
+                  disabled={!connected}
+                  onChange={(e) => chooseSource(e.target.value)}
+                  aria-label="Show video source"
+                  className={`${FIELD} min-w-[220px] flex-1`}
+                >
+                  <option value="">Pick the show video source…</option>
+                  {sourceMissing && <option value={sourceName}>{sourceName} (not found)</option>}
+                  {inputs.map((input) => (
+                    <option key={input.name} value={input.name}>
+                      {input.name} {input.kind === 'vlc_source' ? '(VLC Video Source)' : '(Media Source)'}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={!connected}
+                  onClick={() => void refreshInputs()}
+                  className={GHOST_BUTTON}
+                  aria-label="Refresh OBS sources"
+                  title="Refresh sources"
+                >
+                  <RefreshCw size={14} />
+                </button>
+              </div>
+              {connected && inputs.length === 0 && (
+                <p className="mt-2 text-xs text-[#888]">
+                  No Media Source or VLC Video Source in this scene collection. Add the show video in OBS as a Media
+                  Source, then refresh. Window or display capture has no playback time, so it can&apos;t drive cue
+                  mode.
+                </p>
+              )}
+            </>
+          ) : (
+            sourceName && (
+              <p className="mt-3 mb-0 text-xs text-[#888]">
+                Show video: <span className="text-[#aaa]">{sourceName}</span> (the streamer picks the source)
+              </p>
+            )
           )}
           <p
             className={`mt-3 text-[13px] font-semibold ${media?.state === 'playing' ? 'text-[#22c55e]' : 'text-[#aaa]'}`}
@@ -674,19 +875,40 @@ export function CueControl() {
           <section className={PANEL}>
             <div className="flex flex-wrap items-center justify-between gap-x-3">
               <SectionLabel>Playback</SectionLabel>
-              <label className="mb-2 flex cursor-pointer items-center gap-1.5 text-xs text-[#aaa]">
-                <input
-                  type="checkbox"
-                  checked={leadIn}
-                  onChange={(e) => {
-                    setLeadIn(e.target.checked);
-                    storeLeadIn(e.target.checked);
-                  }}
-                  className="accent-green-500"
-                />
-                Jump {LEAD_IN_MS / 1000} s before the song
-              </label>
+              <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+                <label className="flex cursor-pointer items-center gap-1.5 text-xs text-[#aaa]">
+                  <input
+                    type="checkbox"
+                    checked={autoScene}
+                    onChange={(e) => toggleAutoScene(e.target.checked)}
+                    className="accent-green-500"
+                  />
+                  Switch OBS scenes at cues
+                </label>
+                <label className="flex cursor-pointer items-center gap-1.5 text-xs text-[#aaa]">
+                  <input
+                    type="checkbox"
+                    checked={leadIn}
+                    onChange={(e) => {
+                      setLeadIn(e.target.checked);
+                      storeFlag(LEAD_IN_STORAGE_KEY, e.target.checked);
+                    }}
+                    className="accent-green-500"
+                  />
+                  Jump {LEAD_IN_MS / 1000} s before the song
+                </label>
+              </div>
             </div>
+            {autoScene && (
+              <p className="m-0 mb-2 text-xs text-[#888]">
+                {studioMode
+                  ? 'Studio Mode is on: each cue puts its scene in Preview, then transitions. '
+                  : 'Each cue with a scene switches Program when it starts. '}
+                {mode === 'host'
+                  ? 'Switching only happens while this page is open. Keep it visible, or add it to OBS as a Custom Browser Dock: background tabs can delay switches.'
+                  : "Switching is done by the streamer's panel, so it keeps working if you close this page."}
+              </p>
+            )}
             <p className="m-0 mb-3 text-[13px] text-[#aaa]">
               {currentIndex >= 0
                 ? `Song ${currentIndex + 1} of ${cues.length}: ${cues[currentIndex].title}`
@@ -770,6 +992,12 @@ export function CueControl() {
                 : 'Jumps and Stop need a second click to confirm.'}
             </p>
             {playbackError && <p className="mt-2 mb-0 text-xs text-red-400">{playbackError}</p>}
+            {activity && (
+              <p className="mt-2 mb-0 truncate text-xs text-[#888]">
+                Last: <span className="font-semibold text-[#aaa]">{activity.by}</span> · {activity.text} ·{' '}
+                {formatClock(activity.at, true)}
+              </p>
+            )}
           </section>
         )}
 
@@ -863,12 +1091,14 @@ export function CueControl() {
               <CueSheetEditor
                 rows={draft.rows}
                 durationMs={draft.videoDurationMs ?? media?.durationMs ?? null}
+                scenes={scenes}
+                scenesKnown={connected}
                 onChange={(rows) => setDraft({ ...draft, rows })}
               />
               <p className="m-0 mb-3 text-xs text-[#888]">
                 {draft.origin === 'live'
                   ? 'Saving updates the overlays immediately.'
-                  : 'Using this replaces the current cue sheet, and the overlays switch to it immediately. Artwork URLs are kept for songs that are still in the list.'}
+                  : 'Using this replaces the current cue sheet, and the overlays switch to it immediately. Artwork URLs and scenes are kept for songs that are still in the list.'}
               </p>
               <div className="flex flex-wrap gap-2">
                 <button
@@ -933,7 +1163,7 @@ export function CueControl() {
             </div>
             {draft && (
               <p className="m-0 mb-2 text-xs text-amber-400">
-                Finish editing the cue sheet first: artwork is locked until you save or cancel.
+                Finish editing the cue sheet first: artwork and scenes are locked until you save or cancel.
               </p>
             )}
             <p className="m-0 mb-3 text-xs text-[#888]">
@@ -981,6 +1211,15 @@ export function CueControl() {
                         onSave={(artUrl) => saveArtwork(cue.trackNumber, artUrl)}
                       />
                     </div>
+                    <SceneSelect
+                      value={cue.scene}
+                      scenes={scenes}
+                      scenesKnown={connected}
+                      disabled={!connected || draft !== null}
+                      label={`OBS scene for ${cue.title}`}
+                      className="w-full sm:w-[160px] sm:shrink-0"
+                      onChange={(scene) => saveScene(cue.trackNumber, scene)}
+                    />
                   </li>
                 );
               })}
@@ -988,42 +1227,378 @@ export function CueControl() {
           </section>
         )}
 
-        {/* ── OBS browser-source URLs ── */}
-        <section className={PANEL}>
-          <SectionLabel>OBS browser source URLs</SectionLabel>
-          <div className="flex flex-col gap-2">
-            {CUE_OVERLAYS.map(({ label, path }) => {
-              const url = buildOverlayUrl(window.location.origin, path, conn);
-              return (
-                <div key={label} className="flex items-center gap-2">
-                  <span className="w-[84px] shrink-0 text-xs text-[#888]">{label}</span>
-                  <input
-                    readOnly
-                    value={url}
-                    onFocus={(e) => e.currentTarget.select()}
-                    aria-label={`${label} overlay URL`}
-                    className={`${FIELD_BASE} flex-1 text-xs text-[#aaa]`}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void copy(url)}
-                    aria-label={`Copy ${label} URL`}
-                    title="Copy"
-                    className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md border border-[#2a2a2a] bg-[#111] text-[#888] hover:text-white"
-                  >
-                    {copied === url ? <Check size={14} className="text-[#22c55e]" /> : <Copy size={14} />}
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-          <p className="mt-2 text-xs text-[#888]">
-            The OBS port and password ride after the <code>#</code>, which browsers never send to the website, so
-            they stay on this machine. Add <code>&amp;style=compact</code> or <code>&amp;style=overlay</code> before
-            the <code>#</code> for the other Now Playing looks.
-          </p>
-        </section>
+        {children}
       </div>
     </div>
   );
+}
+
+// ── Streamer's panel: OBS connection, overlay URLs, remote helpers ───────────
+
+function ObsConnectionForm({
+  conn,
+  onConnect,
+  error,
+}: {
+  readonly conn: ObsConnection;
+  readonly onConnect: (conn: ObsConnection) => void;
+  readonly error: string | null;
+}) {
+  const [portDraft, setPortDraft] = useState(String(conn.port));
+  const [passwordDraft, setPasswordDraft] = useState(conn.password);
+
+  function applyConnection() {
+    const port = Number(portDraft);
+    const next = {
+      port: Number.isInteger(port) && port > 0 && port < 65536 ? port : DEFAULT_OBS_PORT,
+      password: passwordDraft,
+    };
+    setPortDraft(String(next.port));
+    onConnect(next);
+  }
+
+  return (
+    <>
+      <SectionLabel>OBS connection</SectionLabel>
+      <form
+        className="flex flex-wrap items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          applyConnection();
+        }}
+      >
+        <input
+          value={portDraft}
+          onChange={(e) => setPortDraft(e.target.value)}
+          inputMode="numeric"
+          aria-label="OBS WebSocket port"
+          placeholder="4455"
+          className={`${FIELD} w-[90px]`}
+        />
+        <input
+          type="password"
+          value={passwordDraft}
+          onChange={(e) => setPasswordDraft(e.target.value)}
+          aria-label="OBS WebSocket password"
+          placeholder="WebSocket password (if set)"
+          autoComplete="off"
+          className={`${FIELD} min-w-[180px] flex-1`}
+        />
+        <button type="submit" className={GHOST_BUTTON}>
+          <Plug size={14} />
+          Connect
+        </button>
+      </form>
+      {error && <p className="mt-2 text-xs text-red-400">{error}</p>}
+      <p className="mt-2 text-xs text-[#888]">
+        In OBS: Tools → WebSocket Server Settings → Enable WebSocket server. The port and password are only
+        remembered in this browser.
+      </p>
+    </>
+  );
+}
+
+function OverlayUrlsSection({ conn }: { readonly conn: ObsConnection }) {
+  return (
+    <section className={PANEL}>
+      <SectionLabel>OBS browser source URLs</SectionLabel>
+      <div className="flex flex-col gap-2">
+        {CUE_OVERLAYS.map(({ label, path }) => (
+          <CopyField key={label} label={label} value={buildOverlayUrl(window.location.origin, path, conn)} />
+        ))}
+      </div>
+      <p className="mt-2 text-xs text-[#888]">
+        The OBS port and password ride after the <code>#</code>, which browsers never send to the website, so they
+        stay on this machine. Add <code>&amp;style=compact</code> or <code>&amp;style=overlay</code> before the{' '}
+        <code>#</code> for the other Now Playing looks.
+      </p>
+    </section>
+  );
+}
+
+function RemoteHelpersSection({
+  host,
+  connected,
+}: {
+  readonly host: UseCueRoomHostResult;
+  readonly connected: boolean;
+}) {
+  const { room, channelStatus, helpers, createRoom, revokeRoom } = host;
+  const [hours, setHours] = useState<number>(12);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  function run(action: () => Promise<void>) {
+    setBusy(true);
+    setError(null);
+    action()
+      .catch((err: unknown) => setError(err instanceof Error ? err.message : 'OBS rejected the change'))
+      .finally(() => setBusy(false));
+  }
+
+  if (!supabaseConfigured) {
+    return (
+      <section className={PANEL}>
+        <SectionLabel>Remote helpers</SectionLabel>
+        <p className="m-0 text-xs text-[#888]">
+          Inviting a helper needs the Supabase settings (<code>VITE_SUPABASE_URL</code>,{' '}
+          <code>VITE_SUPABASE_PUBLISHABLE_KEY</code>). Open this panel on the deployed site, or add them to{' '}
+          <code>.env</code>.
+        </p>
+      </section>
+    );
+  }
+
+  return (
+    <section className={PANEL}>
+      <SectionLabel>Remote helpers</SectionLabel>
+      {room ? (
+        <>
+          <CopyField label="Invite link" value={buildInviteUrl(window.location.origin, room.roomId)} />
+          <p className="mt-2 mb-0 text-xs text-[#aaa]">
+            {helpers.length > 0 ? (
+              <>
+                <span className="text-green-400">Connected:</span> {helpers.join(', ')}
+              </>
+            ) : (
+              'No helpers connected'
+            )}{' '}
+            · expires at {formatClock(room.expiresAt)}
+          </p>
+          {channelStatus === 'error' && (
+            <p className="mt-2 mb-0 text-xs text-red-400">
+              Can&apos;t reach Supabase Realtime, so helpers can&apos;t reach this panel. Check the internet
+              connection.
+            </p>
+          )}
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={!connected || busy}
+              onClick={() => {
+                if (window.confirm('Make a new link? The current link stops working right away.')) {
+                  run(() => createRoom(hours));
+                }
+              }}
+              className={GHOST_BUTTON}
+            >
+              <RefreshCw size={14} />
+              New link
+            </button>
+            <button
+              type="button"
+              disabled={!connected || busy}
+              onClick={() => {
+                if (window.confirm('Revoke the invite? Helpers lose control right away.')) run(revokeRoom);
+              }}
+              className={DANGER_BUTTON}
+            >
+              <X size={14} />
+              Revoke
+            </button>
+          </div>
+        </>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={hours}
+            onChange={(e) => setHours(Number(e.target.value))}
+            aria-label="Invite valid for"
+            className={`${FIELD} w-[130px]`}
+          >
+            {ROOM_DURATIONS_HOURS.map((h) => (
+              <option key={h} value={h}>
+                Valid {h} h
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            disabled={!connected || busy}
+            onClick={() => run(() => createRoom(hours))}
+            className={PRIMARY_BUTTON}
+          >
+            <Link size={14} />
+            Create invite link
+          </button>
+        </div>
+      )}
+      {error && <p className="mt-2 mb-0 text-xs text-red-400">{error}</p>}
+      <p className="mt-2 mb-0 text-xs text-[#888]">
+        Anyone with the link can control playback and edit the cue sheet until it expires, so send it privately.
+        Helpers&apos; actions go through this panel: keep it (or the OBS dock) open.
+      </p>
+    </section>
+  );
+}
+
+function LocalCueControl() {
+  const [conn, setConn] = useState<ObsConnection>(loadConnection);
+  const [renamedScene, setRenamedScene] = useState<SceneRename | null>(null);
+  const obs = useObs(conn, { scenes: true, room: true, onSceneRenamed: followSceneRename });
+  const [autoScene, setAutoScene] = useState(() => loadFlag(AUTO_SCENE_STORAGE_KEY, false));
+  const changeAutoScene = useCallback((on: boolean) => {
+    setAutoScene(on);
+    storeFlag(AUTO_SCENE_STORAGE_KEY, on);
+  }, []);
+  const host = useCueRoomHost({ obs, autoScene, setAutoScene: changeAutoScene });
+
+  // A function declaration so useObs can take it above; it only runs on OBS events,
+  // after this render's `obs` exists.
+  function followSceneRename(from: string, to: string) {
+    setRenamedScene((prev) => ({ from, to, seq: (prev?.seq ?? 0) + 1 }));
+    const show = obs.show;
+    if (show?.cues.some((c) => c.scene === from)) {
+      obs
+        .saveShow({ ...show, cues: show.cues.map((c) => (c.scene === from ? { ...c, scene: to } : c)) })
+        .catch((err: unknown) => console.error('[CueControl] following a scene rename failed:', err));
+    }
+  }
+
+  return (
+    <CueControlPanel
+      mode="host"
+      source={host.source}
+      connection={
+        <ObsConnectionForm
+          conn={conn}
+          error={obs.error}
+          onConnect={(next) => {
+            storeConnection(next);
+            setConn(next);
+          }}
+        />
+      }
+      listMediaInputs={obs.listMediaInputs}
+      autoScene={autoScene}
+      onAutoSceneChange={host.changeAutoScene}
+      activity={host.activity}
+      renamedScene={renamedScene}
+    >
+      <RemoteHelpersSection host={host} connected={obs.status === 'connected'} />
+      <OverlayUrlsSection conn={conn} />
+    </CueControlPanel>
+  );
+}
+
+// ── Helper's panel (opened from an invite link) ──────────────────────────────
+
+function loadHelperName(): string {
+  try {
+    return localStorage.getItem(HELPER_NAME_STORAGE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function storeHelperName(name: string) {
+  try {
+    localStorage.setItem(HELPER_NAME_STORAGE_KEY, name);
+  } catch {
+    // Not remembering it is fine.
+  }
+}
+
+function HelperNameForm({ initial, onSubmit }: { readonly initial: string; readonly onSubmit: (name: string) => void }) {
+  const [name, setName] = useState(initial);
+  const trimmed = name.trim();
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-[#111] p-4 text-white">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (trimmed) onSubmit(trimmed.slice(0, 40));
+        }}
+        className="flex w-full max-w-[340px] flex-col gap-3 rounded-xl border border-[#2a2a2a] bg-[#161616] p-6"
+      >
+        <div className="text-[15px] font-semibold">Join as a helper</div>
+        <p className="m-0 text-[13px] text-[#888]">
+          You&apos;ve been invited to run the show&apos;s cues. Your name is shown to the streamer next to what you
+          do.
+        </p>
+        <input
+          autoFocus
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          maxLength={40}
+          placeholder="Your name"
+          aria-label="Your name"
+          className={FIELD}
+        />
+        <button type="submit" disabled={!trimmed} className={PRIMARY_BUTTON}>
+          <Check size={14} />
+          Join
+        </button>
+      </form>
+    </div>
+  );
+}
+
+function RemoteCueSession({
+  roomId,
+  name,
+  onChangeName,
+}: {
+  readonly roomId: string;
+  readonly name: string;
+  readonly onChangeName: () => void;
+}) {
+  const client = useCueRoomClient(roomId, name);
+  const { source, hostOnline, expiresAt } = client;
+  return (
+    <CueControlPanel
+      mode="helper"
+      source={source}
+      connection={
+        <>
+          <SectionLabel>Remote control</SectionLabel>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-[#aaa]">
+            <span>
+              Helping as <strong className="text-white">{name}</strong>
+            </span>
+            <button type="button" onClick={onChangeName} className={GHOST_BUTTON}>
+              <UserPen size={14} />
+              Change name
+            </button>
+          </div>
+          {source.error ? (
+            <p className="mt-2 mb-0 text-xs text-red-400">{source.error}</p>
+          ) : (
+            <p className="mt-2 mb-0 text-xs text-[#888]">
+              {hostOnline ? "The streamer's panel is online" : 'Waiting for the streamer’s panel…'}
+              {expiresAt ? ` · invite expires at ${formatClock(expiresAt)}` : ''}. Everything you do here happens on
+              the live stream.
+            </p>
+          )}
+        </>
+      }
+      autoScene={client.autoScene}
+      onAutoSceneChange={client.setAutoScene}
+      activity={client.activity}
+    />
+  );
+}
+
+function RemoteCueControl({ roomId }: { readonly roomId: string }) {
+  const [name, setName] = useState(loadHelperName);
+  const [editingName, setEditingName] = useState(() => !loadHelperName());
+  if (editingName) {
+    return (
+      <HelperNameForm
+        initial={name}
+        onSubmit={(next) => {
+          storeHelperName(next);
+          setName(next);
+          setEditingName(false);
+        }}
+      />
+    );
+  }
+  return <RemoteCueSession roomId={roomId} name={name} onChangeName={() => setEditingName(true)} />;
+}
+
+/** `/cue/control`: the streamer's panel, or a helper's when opened from an invite link (`#room=…`). */
+export function CueControl() {
+  const [roomId] = useState(() => readRoomFromHash());
+  return roomId ? <RemoteCueControl roomId={roomId} /> : <LocalCueControl />;
 }

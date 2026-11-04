@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import OBSWebSocket, { OBSWebSocketError, type OBSRequestTypes } from 'obs-websocket-js';
 import { toCueShow, type ObsConnection } from '../lib/cueSheet';
+import { toCueRoom, type CueRoom } from '../lib/cueRemote';
 import type { CueShow } from '../types/cue';
 
 const RETRY_MS = 3_000;
@@ -12,6 +13,9 @@ const SHOW_REALM = 'OBS_WEBSOCKET_DATA_REALM_GLOBAL';
 const SHOW_SLOT = 'now-playing-widget.cueShow';
 /** BroadcastCustomEvent type that tells every open overlay to re-read the show. */
 const SHOW_CHANGED_EVENT = 'now-playing-widget/cue-show-changed';
+/** The remote-helper invite, shared by every control panel open on this OBS. */
+const ROOM_SLOT = 'now-playing-widget.cueRoom';
+const ROOM_CHANGED_EVENT = 'now-playing-widget/cue-room-changed';
 
 /** Input kinds that report a playback cursor: Media Source and VLC Video Source. */
 const MEDIA_INPUT_KINDS = new Set(['ffmpeg_source', 'vlc_source']);
@@ -47,6 +51,15 @@ export interface MediaInput {
   kind: string;
 }
 
+export interface UseObsOptions {
+  /** Also track the scene list, Program scene and Studio Mode. Only the control panel needs these. */
+  scenes?: boolean;
+  /** Called when a scene is renamed in OBS, so cues pointing at the old name can follow it. */
+  onSceneRenamed?: (oldName: string, newName: string) => void;
+  /** Also read the remote-helper invite stored in OBS. Only the control panel needs it. */
+  room?: boolean;
+}
+
 export interface UseObsResult {
   status: ObsStatus;
   /** Why the connection is down, in words the person running the show can act on. */
@@ -67,7 +80,40 @@ export interface UseObsResult {
   seekMedia: (ms: number) => Promise<void>;
   /** Moves the show video by `offsetMs` (negative goes back). */
   nudgeMedia: (offsetMs: number) => Promise<void>;
+  /** Scene names, top to bottom as in the OBS Scenes panel. Empty unless `scenes` is enabled. */
+  scenes: string[];
+  /** The scene on Program now, or null when unknown. */
+  programScene: string | null;
+  studioMode: boolean;
+  /**
+   * Switches to `sceneName`. In Studio Mode it goes to Preview and then transitions,
+   * like clicking Transition in OBS; otherwise it goes straight to Program.
+   */
+  switchScene: (sceneName: string) => Promise<void>;
+  /** The remote-helper invite, or null. Always null unless the `room` option is set. */
+  room: CueRoom | null;
+  /** Stores (or with null, deletes) the invite and tells every open control panel. */
+  saveRoom: (room: CueRoom | null) => Promise<void>;
 }
+
+/** What the cue control panel needs, whether it talks to OBS itself or through the streamer's panel. */
+export type CueSource = Pick<
+  UseObsResult,
+  | 'status'
+  | 'error'
+  | 'mediaError'
+  | 'media'
+  | 'show'
+  | 'showLoaded'
+  | 'saveShow'
+  | 'mediaAction'
+  | 'seekMedia'
+  | 'nudgeMedia'
+  | 'scenes'
+  | 'programScene'
+  | 'studioMode'
+  | 'switchScene'
+>;
 
 /** Where the cursor is now, given the last baseline. */
 export function mediaCursorNow(media: MediaStatus, now: number = Date.now()): number {
@@ -78,6 +124,15 @@ function toMediaState(obsState: string): MediaState {
   if (obsState === 'OBS_MEDIA_STATE_PLAYING') return 'playing';
   if (obsState === 'OBS_MEDIA_STATE_PAUSED') return 'paused';
   return 'stopped';
+}
+
+/** GetSceneList's scenes are indexed bottom-up; the OBS Scenes panel lists them top-down. */
+function toSceneNames(scenes: ReadonlyArray<Record<string, unknown>>): string[] {
+  return scenes
+    .map((s) => ({ name: typeof s.sceneName === 'string' ? s.sceneName : '', index: Number(s.sceneIndex) || 0 }))
+    .filter((s) => s.name)
+    .sort((a, b) => b.index - a.index)
+    .map((s) => s.name);
 }
 
 function describeConnectError(err: unknown, port: number): string {
@@ -92,12 +147,16 @@ function describeConnectError(err: unknown, port: number): string {
  * cue mode needs: it plays the show video, reports the playback cursor, and stores the
  * cue show as persistent data shared by the control panel and every overlay.
  */
-export function useObs({ port, password }: ObsConnection): UseObsResult {
+export function useObs(
+  { port, password }: ObsConnection,
+  { scenes: trackScenes = false, onSceneRenamed, room: trackRoom = false }: UseObsOptions = {},
+): UseObsResult {
   const obsRef = useRef<OBSWebSocket | null>(null);
   const [status, setStatus] = useState<ObsStatus>('connecting');
   const [error, setError] = useState<string | null>(null);
   const [show, setShow] = useState<CueShow | null>(null);
   const [showLoaded, setShowLoaded] = useState(false);
+  const [room, setRoom] = useState<CueRoom | null>(null);
   const [media, setMedia] = useState<MediaStatus | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const mediaRef = useRef<MediaStatus | null>(null);
@@ -124,6 +183,16 @@ export function useObs({ port, password }: ObsConnection): UseObsResult {
       }
     }
 
+    async function loadRoom() {
+      if (!trackRoom) return;
+      try {
+        const { slotValue } = await obs.call('GetPersistentData', { realm: SHOW_REALM, slotName: ROOM_SLOT });
+        if (!cancelled) setRoom(toCueRoom(slotValue));
+      } catch (err) {
+        console.error('[useObs] reading the remote invite failed:', err);
+      }
+    }
+
     function scheduleRetry() {
       clearTimeout(retryTimer);
       retryTimer = setTimeout(() => void connect(), RETRY_MS);
@@ -139,7 +208,7 @@ export function useObs({ port, password }: ObsConnection): UseObsResult {
         isOpen = true;
         setStatus('connected');
         setError(null);
-        await loadShow();
+        await Promise.all([loadShow(), loadRoom()]);
       } catch (err) {
         if (cancelled) return;
         setStatus('error');
@@ -159,6 +228,7 @@ export function useObs({ port, password }: ObsConnection): UseObsResult {
     });
     obs.on('CustomEvent', ({ eventData }) => {
       if (eventData.type === SHOW_CHANGED_EVENT) void loadShow();
+      if (eventData.type === ROOM_CHANGED_EVENT) void loadRoom();
     });
 
     void connect();
@@ -170,7 +240,7 @@ export function useObs({ port, password }: ObsConnection): UseObsResult {
       void obs.disconnect();
       if (obsRef.current === obs) obsRef.current = null;
     };
-  }, [port, password]);
+  }, [port, password, trackRoom]);
 
   // ── Media cursor polling ───────────────────────────────────────────────────
   const sourceName = show?.sourceName ?? '';
@@ -236,16 +306,112 @@ export function useObs({ port, password }: ObsConnection): UseObsResult {
     };
   }, [status, sourceName]);
 
+  // ── Scenes (control panel only) ────────────────────────────────────────────
+  const [scenes, setScenes] = useState<string[]>([]);
+  const [programScene, setProgramScene] = useState<string | null>(null);
+  const [studioMode, setStudioMode] = useState(false);
+  const onSceneRenamedRef = useRef(onSceneRenamed);
+  useEffect(() => {
+    onSceneRenamedRef.current = onSceneRenamed;
+  }, [onSceneRenamed]);
+
+  useEffect(() => {
+    const obs = obsRef.current;
+    if (!trackScenes || status !== 'connected' || !obs) {
+      setScenes([]);
+      setProgramScene(null);
+      setStudioMode(false);
+      return;
+    }
+    // The connection effect sets obsRef before connecting, so this is the live socket.
+    const socket = obs;
+    let cancelled = false;
+
+    async function loadScenes() {
+      try {
+        const res = await socket.call('GetSceneList');
+        if (cancelled) return;
+        setScenes(toSceneNames(res.scenes));
+        setProgramScene(res.currentProgramSceneName || null);
+      } catch (err) {
+        console.error('[useObs] listing OBS scenes failed:', err);
+      }
+    }
+    async function loadStudioMode() {
+      try {
+        const { studioModeEnabled } = await socket.call('GetStudioModeEnabled');
+        if (!cancelled) setStudioMode(studioModeEnabled);
+      } catch (err) {
+        console.error('[useObs] reading Studio Mode failed:', err);
+      }
+    }
+
+    const reload = () => void loadScenes();
+    const onList = ({ scenes: list }: { scenes: Record<string, unknown>[] }) => setScenes(toSceneNames(list));
+    const onRenamed = ({ oldSceneName, sceneName }: { oldSceneName: string; sceneName: string }) => {
+      void loadScenes();
+      onSceneRenamedRef.current?.(oldSceneName, sceneName);
+    };
+    const onProgram = ({ sceneName }: { sceneName: string }) => setProgramScene(sceneName);
+    const onStudio = ({ studioModeEnabled }: { studioModeEnabled: boolean }) => setStudioMode(studioModeEnabled);
+
+    socket.on('SceneCreated', reload);
+    socket.on('SceneRemoved', reload);
+    socket.on('SceneListChanged', onList);
+    socket.on('SceneNameChanged', onRenamed);
+    socket.on('CurrentProgramSceneChanged', onProgram);
+    socket.on('StudioModeStateChanged', onStudio);
+    void loadScenes();
+    void loadStudioMode();
+
+    return () => {
+      cancelled = true;
+      socket.off('SceneCreated', reload);
+      socket.off('SceneRemoved', reload);
+      socket.off('SceneListChanged', onList);
+      socket.off('SceneNameChanged', onRenamed);
+      socket.off('CurrentProgramSceneChanged', onProgram);
+      socket.off('StudioModeStateChanged', onStudio);
+    };
+  }, [trackScenes, status]);
+
+  const switchScene = useCallback(async (sceneName: string) => {
+    const obs = obsRef.current;
+    if (!obs) throw new Error('Not connected to OBS');
+    // Asked fresh each time: Studio Mode can be toggled in OBS between cues.
+    const { studioModeEnabled } = await obs.call('GetStudioModeEnabled');
+    if (studioModeEnabled) {
+      await obs.call('SetCurrentPreviewScene', { sceneName });
+      await obs.call('TriggerStudioModeTransition');
+    } else {
+      await obs.call('SetCurrentProgramScene', { sceneName });
+    }
+  }, []);
+
   const saveShow = useCallback(async (next: CueShow | null) => {
     const obs = obsRef.current;
     if (!obs) throw new Error('Not connected to OBS');
     await obs.call('SetPersistentData', {
       realm: SHOW_REALM,
       slotName: SHOW_SLOT,
-      slotValue: next as unknown as OBSRequestTypes['SetPersistentData']['slotValue'],
+      // OBS rejects a null slotValue as missing; an empty object reads back as "no show".
+      slotValue: (next ?? {}) as unknown as OBSRequestTypes['SetPersistentData']['slotValue'],
     });
     setShow(next);
     await obs.call('BroadcastCustomEvent', { eventData: { type: SHOW_CHANGED_EVENT } });
+  }, []);
+
+  const saveRoom = useCallback(async (next: CueRoom | null) => {
+    const obs = obsRef.current;
+    if (!obs) throw new Error('Not connected to OBS');
+    await obs.call('SetPersistentData', {
+      realm: SHOW_REALM,
+      slotName: ROOM_SLOT,
+      // OBS rejects a null slotValue as missing; an empty object reads back as "no room".
+      slotValue: (next ?? {}) as unknown as OBSRequestTypes['SetPersistentData']['slotValue'],
+    });
+    setRoom(next);
+    await obs.call('BroadcastCustomEvent', { eventData: { type: ROOM_CHANGED_EVENT } });
   }, []);
 
   const listMediaInputs = useCallback(async (): Promise<MediaInput[]> => {
@@ -321,5 +487,11 @@ export function useObs({ port, password }: ObsConnection): UseObsResult {
     mediaAction,
     seekMedia,
     nudgeMedia,
+    scenes,
+    programScene,
+    studioMode,
+    switchScene,
+    room,
+    saveRoom,
   };
 }

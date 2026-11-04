@@ -123,9 +123,9 @@ Cue mode needs **no `.env`, no Supabase and no internet connection**. It works t
 Every cue-mode page connects from the browser to OBS's built-in WebSocket server (`ws://127.0.0.1:4455`):
 
 - **Video time:** each overlay asks OBS for the show video's position (`GetMediaInputStatus`) twice a second and picks the cue whose start time it has passed.
-- **Show data:** the control panel stores the cue sheet, the artwork URLs and the video source name in OBS itself (obs-websocket persistent data). Every overlay reads it from there, and a save tells every open overlay to reload at once.
+- **Show data:** the control panel stores the cue sheet, the artwork URLs, the per-cue scenes and the video source name in OBS itself (obs-websocket persistent data). Every overlay reads it from there, and a save tells every open overlay to reload at once.
 
-There's no server of ours in the loop, so the deployed site only serves the page itself. The polling runs between the browser and OBS on your machine, so it uses no Vercel functions or bandwidth. Each person's show lives in their own OBS, which is why `/cue/control` has no login.
+There's no server of ours in the loop, so the deployed site only serves the page itself. The polling runs between the browser and OBS on your machine, so it uses no Vercel functions or bandwidth. Each person's show lives in their own OBS, which is why `/cue/control` has no login. (Optional [remote helpers](#remote-helpers) are the one part that goes through Supabase.)
 
 ### Setup
 
@@ -135,10 +135,11 @@ There's no server of ours in the loop, so the deployed site only serves the page
    - Enter the port and password, then click **Connect**. Desktop Chrome may ask once to allow access to devices on your local network; allow it.
    - Pick the show video in the source dropdown.
    - Load the cues: drop a cue sheet, or the show video itself to use its chapter markers (see below).
-   - Check and fix them in the editor (Time | Artist | Title), then click **Use this cue sheet**. Lines a cue sheet couldn't read are listed with their line numbers.
+   - Check and fix them in the editor (Time | Artist | Title | Scene), then click **Use this cue sheet**. Lines a cue sheet couldn't read are listed with their line numbers.
    - To change the live sheet later, click **Edit** on the song list, then **Save changes**. Nothing reaches the overlays until you save.
-   - **Export** on the song list (or **Export .cue** in the editor, without saving to OBS) downloads the sheet as a `.cue` file with the artwork URLs, ready to load again on another computer.
+   - **Export** on the song list (or **Export .cue** in the editor, without saving to OBS) downloads the sheet as a `.cue` file with the artwork URLs and scenes, ready to load again on another computer.
    - Paste an artwork URL for each song. Each one saves when you leave the field.
+   - Optionally pick an OBS scene for each song (see [Scene switching](#scene-switching)).
 4. **Add the three overlay URLs** shown at the bottom of the panel as OBS Browser Sources.
 
 ### Playback control
@@ -148,6 +149,31 @@ Once the video source is picked, the panel's **Playback** section controls the v
 - **Two-click confirm:** jumps and Stop go out live, so the first click only arms the button (it turns amber and reads **Confirm** / **Jump?**). A second click within 3 s runs it. Play / pause and the 10 s nudges act on one click.
 - **Lead-in:** with **Jump 2 s before the song** on (the default), a jump lands 2 s before the song starts so it doesn't come in mid-beat. Untick it to land exactly on the cue. The setting is remembered in this browser.
 - **Stopped video:** OBS can't seek a stopped video, so a jump restarts the video first, then seeks.
+
+### Scene switching
+
+Each song can have an OBS scene, picked from a dropdown of the scenes in your current scene collection, in the editor's **Scene** column or on the song list. The dropdown follows scenes being added, removed or renamed in OBS, and a rename updates the cues that use that scene. A scene that has since been deleted stays selected, marked **(not found)**.
+
+- Tick **Switch OBS scenes at cues** in the Playback section to turn it on. It's off by default and remembered in this browser. Turning it on, or picking a different scene for the song that's playing, switches right away.
+- When playback enters a song that has a scene, OBS switches to it. A jump into a song counts too. Songs set to **No scene change** leave the scene alone, as does resuming after a pause.
+- **Studio Mode:** the scene goes to Preview, then OBS runs your current transition, the same as clicking **Transition**. Without Studio Mode it goes straight to Program.
+- The switch is sent by `/cue/control`, not the overlays, so **the control page has to be open** for it to happen. Keep it visible, or add it to OBS as a **Custom Browser Dock** (View → Docks → Custom Browser Docks): browsers slow down timers in background tabs, which can make a switch late.
+
+### Remote helpers
+
+A helper on another computer can run the show for you, using the same panel with the same playback controls, jumps, cue editing, artwork, scenes and auto-switch toggle. Everything still happens in your OBS.
+
+1. In **Remote helpers** on your `/cue/control`, pick how long the invite lasts (6, 12 or 24 h) and click **Create invite link**.
+2. Send the link privately. Anyone who has it can control the show until it expires. The helper enters a name the first time; it's shown next to everything they do.
+3. Both panels show the last action and who did it ("Last: Minh · Jump to song 4 · …"), so two people don't do the same thing twice.
+4. **Revoke** cuts helpers off right away. **New link** replaces the link, which also cuts off anyone holding the old one.
+
+How it works: your panel relays. Your `/cue/control` (a tab or the OBS dock) joins a Supabase Realtime broadcast channel named after a random 128-bit room id. It sends its state to helpers and runs the commands they send against OBS. So:
+
+- **Your panel has to stay open.** If it closes, helpers see "went offline" until you open it again.
+- **It needs Supabase and internet**, unlike the rest of cue mode: the `VITE_SUPABASE_*` settings (the deployed site has them), with public Realtime channels allowed (the default in the Supabase project's Realtime settings).
+- **Your OBS stays private.** Its WebSocket is never exposed, and its password never leaves your computer. Helpers can only send cue actions, and your panel checks each one: seek times must be inside the video, scenes must exist in OBS, and the video source stays your choice. The room id goes after the `#` in the link, so it never reaches the web server.
+- With the OBS dock and a browser tab both open, only one of them answers helpers, so a "+10 s" moves the video once. The invite itself is stored in OBS, so both see the same link.
 
 ### Cue sheet formats
 
@@ -165,7 +191,7 @@ PERFORMER "Default Artist"
     INDEX 01 03:12:40
 ```
 
-`INDEX 01` is `minutes:seconds:frames` into the video, at 75 frames per second. A `REM ARTWORK "https://…"` line inside a track sets its artwork (exported files include it; other cue sheet tools ignore it). Or use a plain text file with one song per line, `[h:]mm:ss Artist - Title`:
+`INDEX 01` is `minutes:seconds:frames` into the video, at 75 frames per second. A `REM ARTWORK "https://…"` line inside a track sets its artwork, and `REM SCENE "Scene name"` sets its OBS scene (exported files include both; other cue sheet tools ignore them). Or use a plain text file with one song per line, `[h:]mm:ss Artist - Title`:
 
 ```
 # lines starting with # are ignored
@@ -265,7 +291,9 @@ src/
   hooks/
     useLastFmNowPlaying.ts     # Polling, visibility handling, now-playing detection
     useExtensionNowPlaying.ts  # Supabase realtime row fed by the browser extension (?mode=extension)
-    useObs.ts                  # OBS WebSocket: show video cursor + cue show stored in OBS (?mode=cue)
+    useObs.ts                  # OBS WebSocket: show video cursor, cue show stored in OBS, scenes (?mode=cue)
+    useCueRoomHost.ts          # Cue mode remote helpers: relays the streamer's panel over Supabase broadcast
+    useCueRoomClient.ts        # Cue mode remote helpers: a helper's view of the streamer's panel
     useCueSetlist.ts           # Current / next cue for the cue-mode overlays
     useSetlistSongs.ts         # Supabase realtime live set list (add/remove/reorder/replace)
     useSetlists.ts             # Manage set lists: switch the live one, create/duplicate/rename/delete
@@ -297,7 +325,7 @@ src/
     UpNextControl.tsx          # Set list builder control panel
     QueueStripOverlay.tsx      # OBS overlay — songs after Up Next
     NowPlayingControl.tsx      # Extension-mode status, preview and clear (behind the TOTP gate)
-    CueControl.tsx             # Cue mode: OBS connection, cue sheet upload, artwork URLs (no login; local OBS only)
+    CueControl.tsx             # Cue mode: OBS connection, cue sheet, artwork, scenes, remote helpers (no login; helpers join by invite link)
     GuestSpotlightOverlay.tsx / GuestSpotlightControl.tsx
     CountdownOverlay.tsx / CountdownControl.tsx
     StreamBannerOverlay.tsx / StreamBannerControl.tsx

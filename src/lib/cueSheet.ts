@@ -25,6 +25,9 @@ const IGNORED_CUE_COMMANDS = /^(REM|FILE|FLAGS|ISRC|SONGWRITER|PREGAP|POSTGAP|CA
 /** `REM ARTWORK "https://…"` inside a TRACK carries that song's artwork URL. */
 const ARTWORK_REM = /^REM\s+ARTWORK\s+(.+)$/i;
 
+/** `REM SCENE "Scene name"` inside a TRACK names the OBS scene to switch to when it starts. */
+const SCENE_REM = /^REM\s+SCENE\s+(.+)$/i;
+
 function unquote(value: string): string {
   const trimmed = value.trim();
   return trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')
@@ -38,6 +41,7 @@ interface DraftCue {
   title: string;
   artist: string;
   artUrl?: string | null;
+  scene?: string | null;
 }
 
 /** Sorts by start time, drops (and reports) cues that share a start time, and numbers from 1. */
@@ -64,6 +68,7 @@ function finalize(drafts: DraftCue[], album: string, errors: CueParseError[], li
     artist: d.artist,
     album,
     artUrl: d.artUrl ?? null,
+    scene: d.scene ?? null,
   }));
 }
 
@@ -79,6 +84,7 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
     title: string;
     performer: string;
     artUrl: string | null;
+    scene: string | null;
     index00: number | null;
     index01: number | null;
   } | null = null;
@@ -95,6 +101,7 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
         title: track.title || `Track ${track.number}`,
         artist: track.performer || showPerformer,
         artUrl: track.artUrl,
+        scene: track.scene,
       });
     }
     track = null;
@@ -103,10 +110,15 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
   lines.forEach((raw, i) => {
     const line = raw.trim();
     const lineNo = i + 1;
-    // Our own extension, written by `formatCueSheet`; other tools skip it like any REM.
+    // Our own extensions, written by `formatCueSheet`; other tools skip them like any REM.
     const artMatch = ARTWORK_REM.exec(line);
     if (artMatch && track && /^https?:\/\//i.test(unquote(artMatch[1]))) {
       track.artUrl = unquote(artMatch[1]);
+      return;
+    }
+    const sceneMatch = SCENE_REM.exec(line);
+    if (sceneMatch && track && unquote(sceneMatch[1])) {
+      track.scene = unquote(sceneMatch[1]);
       return;
     }
     if (!line || IGNORED_CUE_COMMANDS.test(line)) return;
@@ -114,7 +126,7 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
     const trackMatch = /^TRACK\s+(\d+)(\s+\S+)?$/i.exec(line);
     if (trackMatch) {
       closeTrack();
-      track = { line: lineNo, number: trackMatch[1], title: '', performer: '', artUrl: null, index00: null, index01: null };
+      track = { line: lineNo, number: trackMatch[1], title: '', performer: '', artUrl: null, scene: null, index00: null, index01: null };
       return;
     }
 
@@ -220,7 +232,8 @@ function cueField(value: string): string {
 
 /**
  * Writes cues as a standard cue sheet that `parseCueSheet` reads back unchanged,
- * artwork included (as `REM ARTWORK`). Times are rounded to CUE frames (1/75 s).
+ * artwork and scenes included (as `REM ARTWORK` / `REM SCENE`). Times are rounded to
+ * CUE frames (1/75 s).
  */
 export function formatCueSheet(name: string, cues: Cue[]): string {
   const lines = ['REM Cue sheet exported from the Now Playing widget (cue mode)'];
@@ -234,28 +247,49 @@ export function formatCueSheet(name: string, cues: Cue[]): string {
     lines.push(`    TITLE ${cueField(cue.title)}`);
     if (cue.artist) lines.push(`    PERFORMER ${cueField(cue.artist)}`);
     if (cue.artUrl) lines.push(`    REM ARTWORK ${cueField(cue.artUrl)}`);
+    if (cue.scene) lines.push(`    REM SCENE ${cueField(cue.scene)}`);
     lines.push(`    INDEX 01 ${time}`);
   });
   return `${lines.join('\n')}\n`;
 }
 
 /**
- * Carries artwork URLs over from the previous show when a cue sheet is re-uploaded.
- * Matches by title + artist; failing that, by track number when the title or the
- * artist is unchanged (a typo fixed in the other one).
+ * Finds a song's previous version when a cue sheet is re-uploaded, so per-song extras
+ * (artwork, scene) carry over. `pick` reads the extra; the match is by title + artist,
+ * failing that by track number when the title or the artist is unchanged (a typo fixed
+ * in the other one).
  */
-export function mergeArtwork(next: Cue[], prev: Cue[]): Cue[] {
-  const byKey = new Map(prev.map((c) => [songKey(c.title, c.artist), c.artUrl]));
+function previousValue<T>(prev: Cue[], pick: (cue: Cue) => T | null) {
+  const byKey = new Map<string, T>();
+  for (const c of prev) {
+    const value = pick(c);
+    if (value !== null) byKey.set(songKey(c.title, c.artist), value);
+  }
   const byNumber = new Map(prev.map((c) => [c.trackNumber, c]));
-  return next.map((cue) => {
-    if (cue.artUrl) return cue;
-    const keyed = byKey.get(songKey(cue.title, cue.artist));
-    if (keyed) return { ...cue, artUrl: keyed };
-    const same = byNumber.get(cue.trackNumber);
+  return (title: string, artist: string, trackNumber: number): T | null => {
+    const keyed = byKey.get(songKey(title, artist));
+    if (keyed !== undefined) return keyed;
+    const same = byNumber.get(trackNumber);
     const looksSame =
-      same && (songKey(same.title, '') === songKey(cue.title, '') || songKey('', same.artist) === songKey('', cue.artist));
-    return looksSame && same.artUrl ? { ...cue, artUrl: same.artUrl } : cue;
-  });
+      same && (songKey(same.title, '') === songKey(title, '') || songKey('', same.artist) === songKey('', artist));
+    return looksSame ? pick(same) : null;
+  };
+}
+
+/** Carries artwork URLs over from the previous show when a cue sheet is re-uploaded. */
+export function mergeArtwork(next: Cue[], prev: Cue[]): Cue[] {
+  const artFor = previousValue(prev, (c) => c.artUrl);
+  return next.map((cue) => (cue.artUrl ? cue : { ...cue, artUrl: artFor(cue.title, cue.artist, cue.trackNumber) }));
+}
+
+/**
+ * Pre-fills scenes on freshly imported editor rows from the previous show. Done on the
+ * rows rather than at save time, so the editor shows the carried-over scene and setting
+ * a row to "No scene change" sticks.
+ */
+export function withPreviousScenes(rows: CueDraftRow[], prev: Cue[]): CueDraftRow[] {
+  const sceneFor = previousValue(prev, (c) => c.scene);
+  return rows.map((row, i) => (row.scene ? row : { ...row, scene: sceneFor(row.title, row.artist, i + 1) }));
 }
 
 /** Lets the existing Up Next card and QueueStrip render cues unchanged. */
@@ -302,12 +336,22 @@ export interface CueDraftRow {
   title: string;
   album: string;
   artUrl: string | null;
+  scene: string | null;
 }
 
 let nextDraftRowId = 0;
 
 export function newDraftRow(fields: Partial<Omit<CueDraftRow, 'id'>> = {}): CueDraftRow {
-  return { time: '', artist: '', title: '', album: '', artUrl: null, ...fields, id: `row-${++nextDraftRowId}` };
+  return {
+    time: '',
+    artist: '',
+    title: '',
+    album: '',
+    artUrl: null,
+    scene: null,
+    ...fields,
+    id: `row-${++nextDraftRowId}`,
+  };
 }
 
 export function cuesToDraftRows(cues: Cue[]): CueDraftRow[] {
@@ -318,6 +362,7 @@ export function cuesToDraftRows(cues: Cue[]): CueDraftRow[] {
       title: cue.title,
       album: cue.album,
       artUrl: cue.artUrl,
+      scene: cue.scene,
     }),
   );
 }
@@ -354,6 +399,7 @@ export function draftRowsToCues(rows: CueDraftRow[]): { cues: Cue[]; problems: M
       artist: row.artist.trim(),
       album: row.album,
       artUrl: row.artUrl,
+      scene: row.scene,
     }));
   return { cues, problems };
 }
@@ -378,6 +424,7 @@ export function toCueShow(value: unknown): CueShow | null {
       artist: typeof raw.artist === 'string' ? raw.artist : '',
       album: typeof raw.album === 'string' ? raw.album : '',
       artUrl: typeof raw.artUrl === 'string' && raw.artUrl ? raw.artUrl : null,
+      scene: typeof raw.scene === 'string' && raw.scene ? raw.scene : null,
     });
   }
   return {

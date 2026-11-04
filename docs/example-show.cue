@@ -10,6 +10,7 @@ FILE "show.mp4" MP4
   TRACK 02 AUDIO
     TITLE "Second Song"
     PERFORMER "Second Artist"
+    REM SCENE "Scene"
     INDEX 01 00:30:00
   TRACK 03 AUDIO
     TITLE "Closing Song"

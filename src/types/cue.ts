@@ -9,6 +9,8 @@ export interface Cue {
   album: string;
   /** Artwork URL pasted in /cue/control, or null for the placeholder art. */
   artUrl: string | null;
+  /** OBS scene to switch to when this song starts, or null to leave the scene alone. */
+  scene: string | null;
 }
 
 /**
