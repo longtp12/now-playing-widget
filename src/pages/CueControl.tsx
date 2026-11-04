@@ -8,6 +8,7 @@ import {
   Film,
   ImageOff,
   Link,
+  ListChecks,
   LoaderCircle,
   Pause,
   Pencil,
@@ -380,6 +381,90 @@ function SceneSelect({
   );
 }
 
+// ── Apply to all songs ────────────────────────────────────────────────────────
+
+/** Fields set on every song at once; a missing field leaves each song's own value. */
+interface BulkFields {
+  artist?: string;
+  artUrl?: string;
+}
+
+/** Sets the artist and/or the artwork on every song, for a show by one artist. */
+function applyBulk<T extends { artist: string; artUrl: string | null }>(items: T[], fields: BulkFields): T[] {
+  return items.map((item) => ({
+    ...item,
+    ...(fields.artist !== undefined ? { artist: fields.artist } : {}),
+    ...(fields.artUrl !== undefined ? { artUrl: fields.artUrl } : {}),
+  }));
+}
+
+function ApplyToAllBar({
+  count,
+  disabled,
+  onApply,
+}: {
+  readonly count: number;
+  readonly disabled: boolean;
+  /** Returns false when the change was cancelled, so the fields keep their text. */
+  readonly onApply: (fields: BulkFields) => boolean | Promise<boolean>;
+}) {
+  const [artist, setArtist] = useState('');
+  const [artUrl, setArtUrl] = useState('');
+  const artistValue = artist.trim();
+  const artValue = artUrl.trim();
+  const badArt = artValue !== '' && !isHttpUrl(artValue);
+  const canApply = !disabled && !badArt && (artistValue !== '' || artValue !== '');
+
+  async function apply() {
+    if (!canApply) return;
+    const applied = await onApply({
+      ...(artistValue ? { artist: artistValue } : {}),
+      ...(artValue ? { artUrl: artValue } : {}),
+    });
+    if (applied) {
+      setArtist('');
+      setArtUrl('');
+    }
+  }
+
+  return (
+    <div className="mb-3 rounded-md border border-[#2a2a2a] bg-[#1e1e1e] p-2">
+      <form
+        className="flex flex-wrap items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void apply();
+        }}
+      >
+        <span className="w-full text-[11px] font-semibold text-[#888] sm:w-auto">All {count} songs</span>
+        <input
+          value={artist}
+          disabled={disabled}
+          onChange={(e) => setArtist(e.target.value)}
+          placeholder="Artist"
+          aria-label="Artist for all songs"
+          className={`${FIELD} min-w-[140px] flex-1`}
+        />
+        <input
+          value={artUrl}
+          disabled={disabled}
+          onChange={(e) => setArtUrl(e.target.value)}
+          placeholder="https://… artwork URL"
+          aria-label="Artwork URL for all songs"
+          className={`${FIELD_BASE} min-w-[180px] flex-[1.5] text-[13px] ${badArt ? 'text-red-400' : 'text-white'}`}
+        />
+        <button type="submit" disabled={!canApply} className={GHOST_BUTTON}>
+          <ListChecks size={14} />
+          Apply to all
+        </button>
+      </form>
+      <p className="mt-1.5 mb-0 text-[11px] text-[#666]">
+        For a show by one artist. Leave a field empty to keep each song&apos;s own value.
+      </p>
+    </div>
+  );
+}
+
 // ── Cue sheet editor ──────────────────────────────────────────────────────────
 
 /** Where the rows being edited came from: an uploaded cue sheet, a video's chapters, or the live show. */
@@ -700,6 +785,15 @@ function CueControlPanel({
   function saveArtwork(trackNumber: number, artUrl: string | null) {
     if (!show) return;
     void save({ ...show, cues: show.cues.map((c) => (c.trackNumber === trackNumber ? { ...c, artUrl } : c)) });
+  }
+
+  async function applyToLiveShow(fields: BulkFields): Promise<boolean> {
+    if (!show) return false;
+    const what = [fields.artist !== undefined && `artist "${fields.artist}"`, fields.artUrl !== undefined && 'the artwork']
+      .filter(Boolean)
+      .join(' and ');
+    if (!window.confirm(`Set ${what} on all ${show.cues.length} songs? The overlays update right away.`)) return false;
+    return save({ ...show, cues: applyBulk(show.cues, fields) });
   }
 
   function saveScene(trackNumber: number, scene: string | null) {
@@ -1088,6 +1182,17 @@ function CueControlPanel({
                   ))}
                 </ul>
               )}
+              {draft.rows.length > 1 && (
+                <ApplyToAllBar
+                  count={draft.rows.length}
+                  disabled={false}
+                  onApply={(fields) => {
+                    // Only the draft changes; nothing reaches OBS until the draft is saved.
+                    setDraft({ ...draft, rows: applyBulk(draft.rows, fields) });
+                    return true;
+                  }}
+                />
+              )}
               <CueSheetEditor
                 rows={draft.rows}
                 durationMs={draft.videoDurationMs ?? media?.durationMs ?? null}
@@ -1171,6 +1276,9 @@ function CueControlPanel({
               the show. Hosts that block cross-origin requests still show the art, but the card glow falls back to
               blue.
             </p>
+            {cues.length > 1 && (
+              <ApplyToAllBar count={cues.length} disabled={!connected || draft !== null} onApply={applyToLiveShow} />
+            )}
             <ol className="m-0 flex list-none flex-col gap-1.5 p-0">
               {cues.map((cue, i) => {
                 const isCurrent = i === currentIndex;
