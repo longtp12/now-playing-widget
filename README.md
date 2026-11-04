@@ -4,7 +4,7 @@ A polished, animated "Now Playing" widget for OBS — with glassmorphism styling
 
 ## Features
 
-- **Three data sources** — Last.fm (default), a Supabase set list, or a browser extension that reads YouTube / YouTube Music directly
+- **Four data sources** — Last.fm (default), a Supabase set list, a browser extension that reads YouTube / YouTube Music directly, or an OBS show video plus a cue sheet
 - **Live polling** — checks Last.fm every 15 seconds; pauses when the tab is hidden
 - **Progress bar** — elapsed / total time with a glowing fill (extension mode only; Last.fm has no playback position)
 - **Dominant color extraction** — card glow shifts to match the album artwork
@@ -41,7 +41,7 @@ VITE_LASTFM_USERNAME=your_username_here
 
 Get a free API key at <https://www.last.fm/api/account/create>.
 
-These two are all the default (Last.fm) widget needs. Set list mode, extension mode and every overlay below also need Supabase — see [Up Next / Set List Feature](#up-next--set-list-feature), steps 1–2.
+These two are all the default (Last.fm) widget needs. [Cue mode](#cue-mode-live-show-from-an-obs-video) needs no `.env` at all. Set list mode, extension mode and every overlay below also need Supabase — see [Up Next / Set List Feature](#up-next--set-list-feature), steps 1–2.
 
 ### 3. Run
 
@@ -74,7 +74,7 @@ The control panel (`/up-next/control`) always manages the same set list regardle
 | Param | Values | Effect |
 |---|---|---|
 | `?style=` | `default` (default), `compact`, `overlay` | Visual variant — replaces the old `?mode=` visual param |
-| `?mode=` | *(absent)*, `setlist` or `extension` | Data source — absent = Last.fm / set list index 0; `setlist` = set list index 0 or 1; `extension` = the browser extension (Now Playing only, see below) |
+| `?mode=` | *(absent)*, `setlist`, `extension` or `cue` | Data source — absent = Last.fm / set list index 0; `setlist` = set list index 0 or 1; `extension` = the browser extension (Now Playing only, see below); `cue` = an OBS show video plus a cue sheet (see [Cue Mode](#cue-mode-live-show-from-an-obs-video)) |
 
 Params are independent and combinable:
 
@@ -109,6 +109,90 @@ Both modes use the same control panel at `/up-next/control`.
 ### Generate a set list
 
 The **Generate** button in the control panel builds a draft set list from up to 3 seeds (songs and/or artists) and a song count you choose (1–50). It blends Last.fm similar tracks, Last.fm top tracks for the seed artists, and songs from your play history (Rediscover), ordered so the same artist doesn't repeat back to back. Review the draft, remove any songs you don't want, then choose **Replace list** or **Add to existing** — nothing touches the live list until you do. Requires `VITE_LASTFM_API_KEY`.
+
+---
+
+## Cue Mode (live show from an OBS video)
+
+For a show played from one backing video in OBS. Load a cue sheet listing when each song starts, and the Now Playing, Up Next and Queue Strip overlays switch songs on their own as the video plays. They follow pause, seek and restart, and Now Playing shows a per-song progress bar.
+
+Cue mode needs **no `.env`, no Supabase and no internet connection**. It works the same from `npm run dev` and from the deployed site. The only thing it talks to is OBS on the same computer.
+
+### How it works
+
+Every cue-mode page connects from the browser to OBS's built-in WebSocket server (`ws://127.0.0.1:4455`):
+
+- **Video time:** each overlay asks OBS for the show video's position (`GetMediaInputStatus`) twice a second and picks the cue whose start time it has passed.
+- **Show data:** the control panel stores the cue sheet, the artwork URLs and the video source name in OBS itself (obs-websocket persistent data). Every overlay reads it from there, and a save tells every open overlay to reload at once.
+
+There's no server of ours in the loop, so the deployed site only serves the page itself. The polling runs between the browser and OBS on your machine, so it uses no Vercel functions or bandwidth. Each person's show lives in their own OBS, which is why `/cue/control` has no login.
+
+### Setup
+
+1. **OBS 28 or newer.** Open **Tools → WebSocket Server Settings**, tick **Enable WebSocket server**, and note the port (default 4455) and password.
+2. **Add the show video as a Media Source** (or a VLC Video Source). Use one video file per cue sheet: a VLC playlist restarts the time at every file. Window or display capture of a separate player won't work, because OBS has no playback time for it.
+3. **Open `/cue/control`**, either `http://localhost:5174/cue/control` with `npm run dev` or `https://your-site.vercel.app/cue/control`.
+   - Enter the port and password, then click **Connect**. Desktop Chrome may ask once to allow access to devices on your local network; allow it.
+   - Pick the show video in the source dropdown.
+   - Load the cues: drop a cue sheet, or the show video itself to use its chapter markers (see below).
+   - Check and fix them in the editor (Time | Artist | Title), then click **Use this cue sheet**. Lines a cue sheet couldn't read are listed with their line numbers.
+   - To change the live sheet later, click **Edit** on the song list, then **Save changes**. Nothing reaches the overlays until you save.
+   - **Export** on the song list (or **Export .cue** in the editor, without saving to OBS) downloads the sheet as a `.cue` file with the artwork URLs, ready to load again on another computer.
+   - Paste an artwork URL for each song. Each one saves when you leave the field.
+4. **Add the three overlay URLs** shown at the bottom of the panel as OBS Browser Sources.
+
+### Playback control
+
+Once the video source is picked, the panel's **Playback** section controls the video in OBS: play / pause, back or forward 10 s, stop, and **Previous / Song start / Next** to move between songs. Each row in the song list also has a ▶ button that jumps to that song. The overlays follow on their own, as they do when you scrub in OBS.
+
+- **Two-click confirm:** jumps and Stop go out live, so the first click only arms the button (it turns amber and reads **Confirm** / **Jump?**). A second click within 3 s runs it. Play / pause and the 10 s nudges act on one click.
+- **Lead-in:** with **Jump 2 s before the song** on (the default), a jump lands 2 s before the song starts so it doesn't come in mid-beat. Untick it to land exactly on the cue. The setting is remembered in this browser.
+- **Stopped video:** OBS can't seek a stopped video, so a jump restarts the video first, then seeks.
+
+### Cue sheet formats
+
+A standard CUE file:
+
+```
+TITLE "My Show"
+PERFORMER "Default Artist"
+  TRACK 01 AUDIO
+    TITLE "First Song"
+    PERFORMER "Some Artist"
+    INDEX 01 00:00:00
+  TRACK 02 AUDIO
+    TITLE "Second Song"
+    INDEX 01 03:12:40
+```
+
+`INDEX 01` is `minutes:seconds:frames` into the video, at 75 frames per second. A `REM ARTWORK "https://…"` line inside a track sets its artwork (exported files include it; other cue sheet tools ignore it). Or use a plain text file with one song per line, `[h:]mm:ss Artist - Title`:
+
+```
+# lines starting with # are ignored
+0:00 Some Artist - First Song
+3:12 Other Artist - Second Song
+1:02:45 Third Artist - Encore
+```
+
+`docs/example-show.cue` is a small sample to try.
+
+### Cues from video chapter markers
+
+Instead of a cue sheet you can drop the show video (MP4, MOV, MKV or WebM) and use its chapter markers. Add a marker at the start of each song in your video editor (Resolve, Premiere, Final Cut) or with ffmpeg / mkvtoolnix, name it `Artist - Title`, and export with chapters. Chapters without a ` - ` come in as a title only, ready to fill in.
+
+Only the chapter list is read, not the video itself: [MediaInfo](https://mediaarea.net/en/MediaInfo) (WebAssembly, about 2.6 MB, downloaded the first time you pick a video) reads the few byte ranges it needs, so even a multi-GB file takes about a second. The file never leaves your computer.
+
+### Overlay URLs
+
+```
+/?mode=cue#obsPassword=…
+/up-next?mode=cue#obsPassword=…
+/queue-strip?mode=cue#obsPassword=…
+```
+
+The OBS port (only when it isn't 4455) and the password go after the `#`. Browsers never send that part of the URL to the website, so the password stays out of the hosting provider's logs. `?style=compact` / `?style=overlay` work as usual: put them before the `#`.
+
+Before the first cue, Now Playing is empty and Up Next shows song 1. When the video stops, Now Playing shows "Waiting for the video…".
 
 ---
 
@@ -177,10 +261,12 @@ supabase/
   schema.sql                   # All tables, RLS policies and realtime publications
   migrate-multiple-setlists.sql # One-off upgrade for databases created before multiple set lists
 src/
-  types/                       # lastfm, upnext (SetlistSong, ItunesTrack), countdown, streamBanner
+  types/                       # lastfm, upnext (SetlistSong, ItunesTrack), cue, countdown, streamBanner
   hooks/
     useLastFmNowPlaying.ts     # Polling, visibility handling, now-playing detection
     useExtensionNowPlaying.ts  # Supabase realtime row fed by the browser extension (?mode=extension)
+    useObs.ts                  # OBS WebSocket: show video cursor + cue show stored in OBS (?mode=cue)
+    useCueSetlist.ts           # Current / next cue for the cue-mode overlays
     useSetlistSongs.ts         # Supabase realtime live set list (add/remove/reorder/replace)
     useSetlists.ts             # Manage set lists: switch the live one, create/duplicate/rename/delete
     useSongHistory.ts          # Supabase song_play_history for one set list (log a play, fetch history)
@@ -207,16 +293,17 @@ src/
     SimilarTracksModal.tsx     # Last.fm similar-tracks modal, resolves picks through iTunes
     RowOverflowMenu.tsx, Tooltip.tsx  # Control panel UI helpers
   pages/
-    UpNextOverlay.tsx          # OBS overlay — reads set list, respects ?mode=setlist
+    UpNextOverlay.tsx          # OBS overlay — reads set list, respects ?mode=setlist / cue
     UpNextControl.tsx          # Set list builder control panel
     QueueStripOverlay.tsx      # OBS overlay — songs after Up Next
     NowPlayingControl.tsx      # Extension-mode status, preview and clear (behind the TOTP gate)
+    CueControl.tsx             # Cue mode: OBS connection, cue sheet upload, artwork URLs (no login; local OBS only)
     GuestSpotlightOverlay.tsx / GuestSpotlightControl.tsx
     CountdownOverlay.tsx / CountdownControl.tsx
     StreamBannerOverlay.tsx / StreamBannerControl.tsx
-  lib/                         # setlistIO, rediscoverIO, resolveSong, generateSetlist, lastfm, supabaseClient, ...
+  lib/                         # setlistIO, rediscoverIO, resolveSong, generateSetlist, cueSheet, videoChapters, lastfm, supabaseClient, ...
   server/                      # Code shared by the Vercel functions and the Vite dev middleware
-  App.tsx                      # Routes; NowPlayingPage splits on ?mode=setlist / extension
+  App.tsx                      # Routes; NowPlayingPage splits on ?mode=setlist / extension / cue
 ```
 
 ## Tech Stack

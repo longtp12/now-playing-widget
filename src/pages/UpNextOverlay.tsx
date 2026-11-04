@@ -2,7 +2,9 @@ import { AnimatePresence, motion } from "framer-motion";
 import { BlurredArtBackground } from "../components/BlurredArtBackground";
 import { MarqueeText } from "../components/TrackInfo";
 import { useSetlistSongs } from "../hooks/useSetlistSongs";
+import { useCueSetlist } from "../hooks/useCueSetlist";
 import { getVisibleSongs } from "../lib/setlistIO";
+import type { SetlistSong } from "../types/upnext";
 
 /**
  * Up Next overlay always sources from the set list (setlist_songs table).
@@ -13,6 +15,8 @@ import { getVisibleSongs } from "../lib/setlistIO";
  * The distinction exists because in default mode Now Playing reads from
  * Last.fm, so Up Next shows the first queued song. In setlist mode, Now
  * Playing shows songs[0], so Up Next shows songs[1].
+ *
+ *   ?mode=cue → the next cue after the one the OBS show video is in
  */
 
 /** Skip-forward icon — static SVG, no animation. */
@@ -30,6 +34,11 @@ function SkipIcon() {
 }
 
 export function UpNextOverlay() {
+  const mode = new URLSearchParams(window.location.search).get("mode");
+  return mode === "cue" ? <UpNextCueView /> : <UpNextSetlistView />;
+}
+
+function UpNextSetlistView() {
   const { songs } = useSetlistSongs();
 
   const params = new URLSearchParams(window.location.search);
@@ -42,6 +51,16 @@ export function UpNextOverlay() {
     ? (visibleSongs[1] ?? null)
     : (visibleSongs[0] ?? null);
 
+  return <UpNextCard song={song} />;
+}
+
+/** ?mode=cue → the cue after the one the show video is in (song 1 before the show starts). */
+function UpNextCueView() {
+  const { songs, currentIndex } = useCueSetlist();
+  return <UpNextCard song={songs[currentIndex + 1] ?? null} />;
+}
+
+function UpNextCard({ song }: { song: SetlistSong | null }) {
   const hasValidArt = Boolean(song?.artUrl);
   const isPopulated = Boolean(song?.title && song?.artist);
 

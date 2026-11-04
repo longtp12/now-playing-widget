@@ -10,4 +10,10 @@ if (!supabaseUrl || !supabaseAnonKey) {
   );
 }
 
-export const supabase = createClient(supabaseUrl ?? '', supabaseAnonKey ?? '');
+// createClient throws on an empty URL, and every page imports this module through App.tsx.
+// A placeholder keeps the app (cue mode in particular) running with no .env at all;
+// Supabase-backed features then just fail to connect.
+export const supabase = createClient(
+  supabaseUrl || 'https://placeholder.invalid',
+  supabaseAnonKey || 'placeholder-key'
+);

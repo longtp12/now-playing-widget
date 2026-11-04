@@ -17,6 +17,8 @@
     "@supabase/supabase-js": "^2.109.0",
     "framer-motion": "^12.42.2",
     "lucide-react": "^1.48.0",
+    "mediainfo.js": "^0.3.8",
+    "obs-websocket-js": "^5.0.8",
     "react": "^19.2.7",
     "react-datepicker": "^9.1.0",
     "react-dom": "^19.2.7",

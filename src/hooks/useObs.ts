@@ -1,0 +1,325 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import OBSWebSocket, { OBSWebSocketError, type OBSRequestTypes } from 'obs-websocket-js';
+import { toCueShow, type ObsConnection } from '../lib/cueSheet';
+import type { CueShow } from '../types/cue';
+
+const RETRY_MS = 3_000;
+const MEDIA_POLL_MS = 500;
+/** Only push a new media baseline when OBS's cursor disagrees with ours by more than this. */
+const DRIFT_MS = 300;
+
+const SHOW_REALM = 'OBS_WEBSOCKET_DATA_REALM_GLOBAL';
+const SHOW_SLOT = 'now-playing-widget.cueShow';
+/** BroadcastCustomEvent type that tells every open overlay to re-read the show. */
+const SHOW_CHANGED_EVENT = 'now-playing-widget/cue-show-changed';
+
+/** Input kinds that report a playback cursor: Media Source and VLC Video Source. */
+const MEDIA_INPUT_KINDS = new Set(['ffmpeg_source', 'vlc_source']);
+
+/** How long a seek on a stopped video waits for OBS to start playing it first. */
+const START_TIMEOUT_MS = 3_000;
+
+const MEDIA_ACTIONS = {
+  play: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PLAY',
+  pause: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PAUSE',
+  stop: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_STOP',
+  restart: 'OBS_WEBSOCKET_MEDIA_INPUT_ACTION_RESTART',
+} as const;
+
+export type MediaAction = keyof typeof MEDIA_ACTIONS;
+
+/** obs-websocket close code for a wrong or missing password. */
+const AUTH_FAILED_CLOSE_CODE = 4009;
+
+export type ObsStatus = 'connecting' | 'connected' | 'error';
+export type MediaState = 'playing' | 'paused' | 'stopped';
+
+export interface MediaStatus {
+  state: MediaState;
+  /** Cursor OBS reported at local time `at`; tick forward from there while playing. */
+  cursorMs: number;
+  durationMs: number | null;
+  at: number;
+}
+
+export interface MediaInput {
+  name: string;
+  kind: string;
+}
+
+export interface UseObsResult {
+  status: ObsStatus;
+  /** Why the connection is down, in words the person running the show can act on. */
+  error: string | null;
+  /** Why the show's video source can't be read (e.g. no input by that name). */
+  mediaError: string | null;
+  media: MediaStatus | null;
+  show: CueShow | null;
+  /** False until the show has been read from OBS at least once. */
+  showLoaded: boolean;
+  /** Stores the show in OBS and tells every open overlay to reload it. */
+  saveShow: (show: CueShow | null) => Promise<void>;
+  /** Media Source / VLC Video Source inputs in the current OBS scene collection. */
+  listMediaInputs: () => Promise<MediaInput[]>;
+  /** Play / pause / stop / restart the show video. */
+  mediaAction: (action: MediaAction) => Promise<void>;
+  /** Moves the show video to `ms`, starting it first if it is stopped (OBS ignores seeks then). */
+  seekMedia: (ms: number) => Promise<void>;
+  /** Moves the show video by `offsetMs` (negative goes back). */
+  nudgeMedia: (offsetMs: number) => Promise<void>;
+}
+
+/** Where the cursor is now, given the last baseline. */
+export function mediaCursorNow(media: MediaStatus, now: number = Date.now()): number {
+  return media.state === 'playing' ? media.cursorMs + (now - media.at) : media.cursorMs;
+}
+
+function toMediaState(obsState: string): MediaState {
+  if (obsState === 'OBS_MEDIA_STATE_PLAYING') return 'playing';
+  if (obsState === 'OBS_MEDIA_STATE_PAUSED') return 'paused';
+  return 'stopped';
+}
+
+function describeConnectError(err: unknown, port: number): string {
+  if (err instanceof OBSWebSocketError && err.code === AUTH_FAILED_CLOSE_CODE) {
+    return 'OBS rejected the WebSocket password — check obsPassword in the URL.';
+  }
+  return `Can't reach OBS on port ${port}. In OBS open Tools → WebSocket Server Settings and enable the server.`;
+}
+
+/**
+ * One connection to the local OBS WebSocket server (OBS 28+). OBS is the only backend
+ * cue mode needs: it plays the show video, reports the playback cursor, and stores the
+ * cue show as persistent data shared by the control panel and every overlay.
+ */
+export function useObs({ port, password }: ObsConnection): UseObsResult {
+  const obsRef = useRef<OBSWebSocket | null>(null);
+  const [status, setStatus] = useState<ObsStatus>('connecting');
+  const [error, setError] = useState<string | null>(null);
+  const [show, setShow] = useState<CueShow | null>(null);
+  const [showLoaded, setShowLoaded] = useState(false);
+  const [media, setMedia] = useState<MediaStatus | null>(null);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const mediaRef = useRef<MediaStatus | null>(null);
+  /** Polls the media status right away, so the panel reflects a command without waiting a tick. */
+  const pollNowRef = useRef<() => void>(() => {});
+
+  // ── Connection + show data ─────────────────────────────────────────────────
+  useEffect(() => {
+    const obs = new OBSWebSocket();
+    obsRef.current = obs;
+    setStatus('connecting');
+    let cancelled = false;
+    let isOpen = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+    async function loadShow() {
+      try {
+        const { slotValue } = await obs.call('GetPersistentData', { realm: SHOW_REALM, slotName: SHOW_SLOT });
+        if (cancelled) return;
+        setShow(toCueShow(slotValue));
+        setShowLoaded(true);
+      } catch (err) {
+        console.error('[useObs] reading the cue show failed:', err);
+      }
+    }
+
+    function scheduleRetry() {
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => void connect(), RETRY_MS);
+    }
+
+    // Retries leave the status at 'error' until one succeeds, so an overlay waiting for
+    // OBS shows a steady message instead of flickering back to its loading state.
+    async function connect() {
+      if (cancelled) return;
+      try {
+        await obs.connect(`ws://127.0.0.1:${port}`, password || undefined);
+        if (cancelled) return;
+        isOpen = true;
+        setStatus('connected');
+        setError(null);
+        await loadShow();
+      } catch (err) {
+        if (cancelled) return;
+        setStatus('error');
+        setError(describeConnectError(err, port));
+        scheduleRetry();
+      }
+    }
+
+    // A failed connect() also emits ConnectionClosed; only an established connection
+    // dropping (OBS quit or restarted) needs a retry from here.
+    obs.on('ConnectionClosed', () => {
+      if (cancelled || !isOpen) return;
+      isOpen = false;
+      setStatus('error');
+      setError(describeConnectError(null, port));
+      scheduleRetry();
+    });
+    obs.on('CustomEvent', ({ eventData }) => {
+      if (eventData.type === SHOW_CHANGED_EVENT) void loadShow();
+    });
+
+    void connect();
+
+    return () => {
+      cancelled = true;
+      clearTimeout(retryTimer);
+      obs.removeAllListeners();
+      void obs.disconnect();
+      if (obsRef.current === obs) obsRef.current = null;
+    };
+  }, [port, password]);
+
+  // ── Media cursor polling ───────────────────────────────────────────────────
+  const sourceName = show?.sourceName ?? '';
+  useEffect(() => {
+    function update(next: MediaStatus | null) {
+      mediaRef.current = next;
+      setMedia(next);
+    }
+    if (status !== 'connected' || !sourceName) {
+      update(null);
+      setMediaError(null);
+      return;
+    }
+
+    let inFlight = false;
+    let cancelled = false;
+    async function poll() {
+      const obs = obsRef.current;
+      if (inFlight || !obs) return;
+      inFlight = true;
+      try {
+        const res = await obs.call('GetMediaInputStatus', { inputName: sourceName });
+        if (cancelled) return;
+        const now = Date.now();
+        const next: MediaStatus = {
+          state: toMediaState(res.mediaState),
+          cursorMs: res.mediaCursor ?? 0,
+          durationMs: res.mediaDuration ?? null,
+          at: now,
+        };
+        const prev = mediaRef.current;
+        // Steady playback matches our own extrapolation, so most polls change nothing
+        // and the overlays don't re-render; a pause, seek or restart lands at once.
+        if (
+          !prev ||
+          prev.state !== next.state ||
+          prev.durationMs !== next.durationMs ||
+          Math.abs(mediaCursorNow(prev, now) - next.cursorMs) > DRIFT_MS
+        ) {
+          update(next);
+        }
+        setMediaError(null);
+      } catch (err) {
+        if (cancelled) return;
+        update(null);
+        setMediaError(
+          err instanceof OBSWebSocketError && err.message
+            ? `OBS source "${sourceName}": ${err.message}`
+            : `Can't read OBS source "${sourceName}".`,
+        );
+      } finally {
+        inFlight = false;
+      }
+    }
+
+    pollNowRef.current = () => void poll();
+    void poll();
+    const id = setInterval(() => void poll(), MEDIA_POLL_MS);
+    return () => {
+      cancelled = true;
+      pollNowRef.current = () => {};
+      clearInterval(id);
+    };
+  }, [status, sourceName]);
+
+  const saveShow = useCallback(async (next: CueShow | null) => {
+    const obs = obsRef.current;
+    if (!obs) throw new Error('Not connected to OBS');
+    await obs.call('SetPersistentData', {
+      realm: SHOW_REALM,
+      slotName: SHOW_SLOT,
+      slotValue: next as unknown as OBSRequestTypes['SetPersistentData']['slotValue'],
+    });
+    setShow(next);
+    await obs.call('BroadcastCustomEvent', { eventData: { type: SHOW_CHANGED_EVENT } });
+  }, []);
+
+  const listMediaInputs = useCallback(async (): Promise<MediaInput[]> => {
+    const obs = obsRef.current;
+    if (!obs) return [];
+    const { inputs } = await obs.call('GetInputList');
+    return inputs
+      .map((input) => ({ name: String(input.inputName), kind: String(input.inputKind) }))
+      .filter((input) => MEDIA_INPUT_KINDS.has(input.kind));
+  }, []);
+
+  // ── Playback control ───────────────────────────────────────────────────────
+  const sourceNameRef = useRef(sourceName);
+  useEffect(() => {
+    sourceNameRef.current = sourceName;
+  }, [sourceName]);
+
+  const connectedSource = useCallback((): { obs: OBSWebSocket; inputName: string } => {
+    const obs = obsRef.current;
+    const inputName = sourceNameRef.current;
+    if (!obs || !inputName) throw new Error('Connect to OBS and pick the show video first');
+    return { obs, inputName };
+  }, []);
+
+  const mediaAction = useCallback(
+    async (action: MediaAction) => {
+      const { obs, inputName } = connectedSource();
+      await obs.call('TriggerMediaInputAction', { inputName, mediaAction: MEDIA_ACTIONS[action] });
+      pollNowRef.current();
+    },
+    [connectedSource],
+  );
+
+  const seekMedia = useCallback(
+    async (ms: number) => {
+      const { obs, inputName } = connectedSource();
+      const { mediaState } = await obs.call('GetMediaInputStatus', { inputName });
+      const state = toMediaState(mediaState);
+      if (state === 'stopped') {
+        await obs.call('TriggerMediaInputAction', { inputName, mediaAction: MEDIA_ACTIONS.restart });
+        const deadline = Date.now() + START_TIMEOUT_MS;
+        for (;;) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          const res = await obs.call('GetMediaInputStatus', { inputName });
+          if (toMediaState(res.mediaState) !== 'stopped') break;
+          if (Date.now() > deadline) throw new Error('OBS did not start the video');
+        }
+      }
+      await obs.call('SetMediaInputCursor', { inputName, mediaCursor: Math.max(0, Math.round(ms)) });
+      pollNowRef.current();
+    },
+    [connectedSource],
+  );
+
+  const nudgeMedia = useCallback(
+    async (offsetMs: number) => {
+      const { obs, inputName } = connectedSource();
+      await obs.call('OffsetMediaInputCursor', { inputName, mediaCursorOffset: Math.round(offsetMs) });
+      pollNowRef.current();
+    },
+    [connectedSource],
+  );
+
+  return {
+    status,
+    error,
+    mediaError,
+    media,
+    show,
+    showLoaded,
+    saveShow,
+    listMediaInputs,
+    mediaAction,
+    seekMedia,
+    nudgeMedia,
+  };
+}

@@ -5,6 +5,7 @@ import { NowPlayingWidget } from "./components/NowPlayingWidget";
 import { useLastFmNowPlaying } from "./hooks/useLastFmNowPlaying";
 import { useExtensionNowPlaying } from "./hooks/useExtensionNowPlaying";
 import { useSetlistSongs } from "./hooks/useSetlistSongs";
+import { useCueSetlist } from "./hooks/useCueSetlist";
 import { getVisibleSongs } from "./lib/setlistIO";
 import { UpNextOverlay } from "./pages/UpNextOverlay";
 import { UpNextControl } from "./pages/UpNextControl";
@@ -16,6 +17,7 @@ import { CountdownOverlay } from "./pages/CountdownOverlay";
 import { CountdownControl } from "./pages/CountdownControl";
 import { StreamBannerOverlay } from "./pages/StreamBannerOverlay";
 import { StreamBannerControl } from "./pages/StreamBannerControl";
+import { CueControl } from "./pages/CueControl";
 import type { NowPlayingTrack } from "./hooks/useLastFmNowPlaying";
 
 /** Visual-variant param: ?style=default|compact|overlay */
@@ -90,12 +92,30 @@ function NowPlayingExtensionView({ widgetStyle }: { widgetStyle: WidgetStyle }) 
   );
 }
 
+// ── Now Playing: cue mode (?mode=cue) ─────────────────────────────────────────
+// Follows the OBS show video through the cue sheet stored in OBS; no Supabase.
+function NowPlayingCueView({ widgetStyle }: { widgetStyle: WidgetStyle }) {
+  const { track, isLoading, error, emptyHint } = useCueSetlist();
+  return (
+    <div className={pageClass(widgetStyle)}>
+      <NowPlayingWidget
+        track={track}
+        isLoading={isLoading}
+        error={error}
+        style={widgetStyle}
+        emptyHint={emptyHint}
+      />
+    </div>
+  );
+}
+
 function NowPlayingPage() {
   const params = new URLSearchParams(window.location.search);
   // ?style=  → visual variant (default | compact | overlay)
   const widgetStyle = (params.get("style") ?? "default") as WidgetStyle;
   // ?mode=setlist → source from set list instead of Last.fm
   // ?mode=extension → source from the browser extension (YouTube / YouTube Music)
+  // ?mode=cue → follow the OBS show video through a cue sheet
   const mode = params.get("mode") ?? "";
 
   return (
@@ -103,6 +123,8 @@ function NowPlayingPage() {
       <style>{`html, body { background: transparent !important; }`}</style>
       {mode === "setlist" ? (
         <NowPlayingSetlistView widgetStyle={widgetStyle} />
+      ) : mode === "cue" ? (
+        <NowPlayingCueView widgetStyle={widgetStyle} />
       ) : mode === "extension" ? (
         <NowPlayingExtensionView widgetStyle={widgetStyle} />
       ) : (
@@ -153,6 +175,8 @@ function App() {
         }
       />
       <Route path="/stream-banner" element={<StreamBannerOverlay />} />
+      {/* No RequireAuth: the cue panel only talks to the visitor's own local OBS. */}
+      <Route path="/cue/control" element={<CueControl />} />
       <Route
         path="/stream-banner/control"
         element={
