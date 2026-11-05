@@ -28,6 +28,9 @@ const ARTWORK_REM = /^REM\s+ARTWORK\s+(.+)$/i;
 /** `REM SCENE "Scene name"` inside a TRACK names the OBS scene to switch to when it starts. */
 const SCENE_REM = /^REM\s+SCENE\s+(.+)$/i;
 
+/** `REM BLANK` inside a TRACK marks it as a gap with no song (see `Cue.blank`). */
+const BLANK_REM = /^REM\s+BLANK\b/i;
+
 function unquote(value: string): string {
   const trimmed = value.trim();
   return trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')
@@ -42,6 +45,7 @@ interface DraftCue {
   artist: string;
   artUrl?: string | null;
   scene?: string | null;
+  blank?: boolean;
 }
 
 /** Sorts by start time, drops (and reports) cues that share a start time, and numbers from 1. */
@@ -67,8 +71,9 @@ function finalize(drafts: DraftCue[], album: string, errors: CueParseError[], li
     title: d.title,
     artist: d.artist,
     album,
-    artUrl: d.artUrl ?? null,
+    artUrl: d.blank ? null : (d.artUrl ?? null),
     scene: d.scene ?? null,
+    blank: d.blank ?? false,
   }));
 }
 
@@ -85,6 +90,7 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
     performer: string;
     artUrl: string | null;
     scene: string | null;
+    blank: boolean;
     index00: number | null;
     index01: number | null;
   } | null = null;
@@ -98,10 +104,11 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
       drafts.push({
         line: track.line,
         startMs,
-        title: track.title || `Track ${track.number}`,
-        artist: track.performer || showPerformer,
+        title: track.blank ? track.title : track.title || `Track ${track.number}`,
+        artist: track.blank ? '' : track.performer || showPerformer,
         artUrl: track.artUrl,
         scene: track.scene,
+        blank: track.blank,
       });
     }
     track = null;
@@ -121,12 +128,16 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
       track.scene = unquote(sceneMatch[1]);
       return;
     }
+    if (track && BLANK_REM.test(line)) {
+      track.blank = true;
+      return;
+    }
     if (!line || IGNORED_CUE_COMMANDS.test(line)) return;
 
     const trackMatch = /^TRACK\s+(\d+)(\s+\S+)?$/i.exec(line);
     if (trackMatch) {
       closeTrack();
-      track = { line: lineNo, number: trackMatch[1], title: '', performer: '', artUrl: null, scene: null, index00: null, index01: null };
+      track = { line: lineNo, number: trackMatch[1], title: '', performer: '', artUrl: null, scene: null, blank: false, index00: null, index01: null };
       return;
     }
 
@@ -194,6 +205,17 @@ export function splitArtistTitle(text: string): { artist: string; title: string 
     : { artist: '', title: text.trim() };
 }
 
+/**
+ * Reads the text after a time (simple cue sheet line, or a video chapter name). Nothing,
+ * or a leading `-` (`-`, `- MC talk`), makes a blank cue whose label is the rest.
+ */
+export function parseCueLabel(text: string): { artist: string; title: string; blank: boolean } {
+  const trimmed = text.trim();
+  const blank = /^(?:[-–—](?:\s+(.*))?)?$/.exec(trimmed);
+  if (blank) return { artist: '', title: (blank[1] ?? '').trim(), blank: true };
+  return { ...splitArtistTitle(trimmed), blank: false };
+}
+
 function parseSimpleLines(lines: string[]): ParsedCueSheet {
   const errors: CueParseError[] = [];
   const drafts: DraftCue[] = [];
@@ -203,13 +225,13 @@ function parseSimpleLines(lines: string[]): ParsedCueSheet {
     const lineNo = i + 1;
     if (!line || line.startsWith('#')) return;
 
-    const match = /^(\d+(?::\d{1,2}){1,2}(?:\.\d+)?)\s+(.+)$/.exec(line);
+    const match = /^(\d+(?::\d{1,2}){1,2}(?:\.\d+)?)(?:\s+(.+))?$/.exec(line);
     const startMs = match ? parseCueTime(match[1]) : null;
     if (!match || startMs === null) {
-      errors.push({ line: lineNo, text: line, reason: 'Expected "mm:ss Artist - Title"' });
+      errors.push({ line: lineNo, text: line, reason: 'Expected "mm:ss Artist - Title", or "mm:ss -" for a blank' });
       return;
     }
-    drafts.push({ line: lineNo, startMs, ...splitArtistTitle(match[2]) });
+    drafts.push({ line: lineNo, startMs, ...parseCueLabel(match[2] ?? '') });
   });
 
   return { name: '', cues: finalize(drafts, '', errors, lines), errors };
@@ -232,7 +254,7 @@ function cueField(value: string): string {
 
 /**
  * Writes cues as a standard cue sheet that `parseCueSheet` reads back unchanged,
- * artwork and scenes included (as `REM ARTWORK` / `REM SCENE`). Times are rounded to
+ * artwork, scenes and blanks included (as `REM ARTWORK` / `REM SCENE` / `REM BLANK`). Times are rounded to
  * CUE frames (1/75 s).
  */
 export function formatCueSheet(name: string, cues: Cue[]): string {
@@ -245,8 +267,9 @@ export function formatCueSheet(name: string, cues: Cue[]): string {
     const time = [Math.floor(totalSeconds / 60), totalSeconds % 60, ff].map((n) => String(n).padStart(2, '0')).join(':');
     lines.push(`  TRACK ${String(i + 1).padStart(2, '0')} AUDIO`);
     lines.push(`    TITLE ${cueField(cue.title)}`);
-    if (cue.artist) lines.push(`    PERFORMER ${cueField(cue.artist)}`);
-    if (cue.artUrl) lines.push(`    REM ARTWORK ${cueField(cue.artUrl)}`);
+    if (cue.blank) lines.push('    REM BLANK');
+    if (cue.artist && !cue.blank) lines.push(`    PERFORMER ${cueField(cue.artist)}`);
+    if (cue.artUrl && !cue.blank) lines.push(`    REM ARTWORK ${cueField(cue.artUrl)}`);
     if (cue.scene) lines.push(`    REM SCENE ${cueField(cue.scene)}`);
     lines.push(`    INDEX 01 ${time}`);
   });
@@ -263,10 +286,15 @@ function previousValue<T>(prev: Cue[], pick: (cue: Cue) => T | null) {
   const byKey = new Map<string, T>();
   for (const c of prev) {
     const value = pick(c);
-    if (value !== null) byKey.set(songKey(c.title, c.artist), value);
+    if (value !== null && !c.blank) byKey.set(songKey(c.title, c.artist), value);
   }
   const byNumber = new Map(prev.map((c) => [c.trackNumber, c]));
-  return (title: string, artist: string, trackNumber: number): T | null => {
+  return (title: string, artist: string, trackNumber: number, blank = false): T | null => {
+    // Blanks have no song to match by, only their place in the show.
+    if (blank) {
+      const same = byNumber.get(trackNumber);
+      return same?.blank ? pick(same) : null;
+    }
     const keyed = byKey.get(songKey(title, artist));
     if (keyed !== undefined) return keyed;
     const same = byNumber.get(trackNumber);
@@ -279,7 +307,9 @@ function previousValue<T>(prev: Cue[], pick: (cue: Cue) => T | null) {
 /** Carries artwork URLs over from the previous show when a cue sheet is re-uploaded. */
 export function mergeArtwork(next: Cue[], prev: Cue[]): Cue[] {
   const artFor = previousValue(prev, (c) => c.artUrl);
-  return next.map((cue) => (cue.artUrl ? cue : { ...cue, artUrl: artFor(cue.title, cue.artist, cue.trackNumber) }));
+  return next.map((cue) =>
+    cue.artUrl || cue.blank ? cue : { ...cue, artUrl: artFor(cue.title, cue.artist, cue.trackNumber) },
+  );
 }
 
 /**
@@ -289,7 +319,7 @@ export function mergeArtwork(next: Cue[], prev: Cue[]): Cue[] {
  */
 export function withPreviousScenes(rows: CueDraftRow[], prev: Cue[]): CueDraftRow[] {
   const sceneFor = previousValue(prev, (c) => c.scene);
-  return rows.map((row, i) => (row.scene ? row : { ...row, scene: sceneFor(row.title, row.artist, i + 1) }));
+  return rows.map((row, i) => (row.scene ? row : { ...row, scene: sceneFor(row.title, row.artist, i + 1, row.blank) }));
 }
 
 /** Lets the existing Up Next card and QueueStrip render cues unchanged. */
@@ -302,6 +332,12 @@ export function cueToSetlistSong(cue: Cue): SetlistSong {
     artUrl: cue.artUrl,
     isSecret: false,
   };
+}
+
+/** Song number (1-based, blanks not counted) of each cue, or null for a blank. */
+export function songNumbers(cues: ReadonlyArray<{ blank: boolean }>): (number | null)[] {
+  let n = 0;
+  return cues.map((c) => (c.blank ? null : ++n));
 }
 
 /** Index of the cue playing at `cursorMs`, or -1 before the first cue starts. */
@@ -337,6 +373,8 @@ export interface CueDraftRow {
   album: string;
   artUrl: string | null;
   scene: string | null;
+  /** A gap with no song; `title` is its optional label. */
+  blank: boolean;
 }
 
 let nextDraftRowId = 0;
@@ -349,6 +387,7 @@ export function newDraftRow(fields: Partial<Omit<CueDraftRow, 'id'>> = {}): CueD
     album: '',
     artUrl: null,
     scene: null,
+    blank: false,
     ...fields,
     id: `row-${++nextDraftRowId}`,
   };
@@ -363,6 +402,7 @@ export function cuesToDraftRows(cues: Cue[]): CueDraftRow[] {
       album: cue.album,
       artUrl: cue.artUrl,
       scene: cue.scene,
+      blank: cue.blank,
     }),
   );
 }
@@ -381,7 +421,7 @@ export function draftRowsToCues(rows: CueDraftRow[]): { cues: Cue[]; problems: M
       problems.set(row.id, row.time.trim() ? 'Time must look like 3:12, 1:02:45 or 3:12.500' : 'Enter a start time');
       return;
     }
-    if (!row.title.trim()) problems.set(row.id, 'Enter a title');
+    if (!row.blank && !row.title.trim()) problems.set(row.id, 'Enter a title');
     const first = firstAt.get(startMs);
     if (first !== undefined) {
       problems.set(row.id, `Starts at the same time as row ${first + 1}`);
@@ -396,12 +436,34 @@ export function draftRowsToCues(rows: CueDraftRow[]): { cues: Cue[]; problems: M
       trackNumber: i + 1,
       startMs,
       title: row.title.trim(),
-      artist: row.artist.trim(),
+      artist: row.blank ? '' : row.artist.trim(),
       album: row.album,
-      artUrl: row.artUrl,
+      artUrl: row.blank ? null : row.artUrl,
       scene: row.scene,
+      blank: row.blank,
     }));
   return { cues, problems };
+}
+
+/**
+ * Moves row `from` to `to` in the cue sheet editor.
+ *
+ * - A row with no start time yet (just added) is being inserted: it moves on its own and
+ *   every other row keeps its time.
+ * - A row with a start time moves its song (artist, title, scene, blank) to another time slot:
+ *   the times stay where they are and the songs shift between them. Saving sorts by time, so
+ *   a row that carried its time along would just snap back. Rows without a time are left out
+ *   of the shuffle and keep their (empty) time.
+ */
+export function moveCueRow(rows: CueDraftRow[], from: number, to: number): CueDraftRow[] {
+  const moved = [...rows];
+  const [row] = moved.splice(from, 1);
+  moved.splice(to, 0, row);
+  const timed = (r: CueDraftRow) => parseCueTime(r.time) !== null;
+  if (!timed(row)) return moved;
+  const slotTimes = rows.filter(timed).map((r) => r.time);
+  let slot = 0;
+  return moved.map((r) => (timed(r) ? { ...r, time: slotTimes[slot++] } : r));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -416,15 +478,17 @@ export function toCueShow(value: unknown): CueShow | null {
   if (!isRecord(value) || !Array.isArray(value.cues)) return null;
   const cues: Cue[] = [];
   for (const raw of value.cues) {
-    if (!isRecord(raw) || typeof raw.startMs !== 'number' || typeof raw.title !== 'string') continue;
+    const blank = isRecord(raw) && raw.blank === true;
+    if (!isRecord(raw) || typeof raw.startMs !== 'number' || (typeof raw.title !== 'string' && !blank)) continue;
     cues.push({
       trackNumber: cues.length + 1,
       startMs: raw.startMs,
-      title: raw.title,
+      title: typeof raw.title === 'string' ? raw.title : '',
       artist: typeof raw.artist === 'string' ? raw.artist : '',
       album: typeof raw.album === 'string' ? raw.album : '',
       artUrl: typeof raw.artUrl === 'string' && raw.artUrl ? raw.artUrl : null,
       scene: typeof raw.scene === 'string' && raw.scene ? raw.scene : null,
+      blank,
     });
   }
   return {
@@ -462,11 +526,14 @@ export const CUE_OVERLAYS = [
   { label: 'Queue Strip', path: '/queue-strip' },
 ] as const;
 
-/** Browser-source URL for one cue-mode overlay, with the OBS settings in the fragment. */
-export function buildOverlayUrl(origin: string, path: string, conn: ObsConnection): string {
+/**
+ * Browser-source URL for one cue-mode overlay, with the OBS settings in the fragment.
+ * `query` defaults to `mode=cue`, which the shared overlays need to pick their data source.
+ */
+export function buildOverlayUrl(origin: string, path: string, conn: ObsConnection, query = 'mode=cue'): string {
   const fragment = new URLSearchParams();
   if (conn.port !== DEFAULT_OBS_PORT) fragment.set('obsPort', String(conn.port));
   if (conn.password) fragment.set('obsPassword', conn.password);
   const hash = fragment.toString();
-  return `${origin}${path}?mode=cue${hash ? `#${hash}` : ''}`;
+  return `${origin}${path}${query ? `?${query}` : ''}${hash ? `#${hash}` : ''}`;
 }

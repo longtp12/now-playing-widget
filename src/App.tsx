@@ -18,6 +18,7 @@ import { CountdownControl } from "./pages/CountdownControl";
 import { StreamBannerOverlay } from "./pages/StreamBannerOverlay";
 import { StreamBannerControl } from "./pages/StreamBannerControl";
 import { CueControl } from "./pages/CueControl";
+import { CueSubtitlesOverlay } from "./pages/CueSubtitlesOverlay";
 import type { NowPlayingTrack } from "./hooks/useLastFmNowPlaying";
 
 /** Visual-variant param: ?style=default|compact|overlay */
@@ -95,9 +96,12 @@ function NowPlayingExtensionView({ widgetStyle }: { widgetStyle: WidgetStyle }) 
 // ── Now Playing: cue mode (?mode=cue) ─────────────────────────────────────────
 // Follows the OBS show video through the cue sheet stored in OBS; no Supabase.
 function NowPlayingCueView({ widgetStyle }: { widgetStyle: WidgetStyle }) {
-  const { track, isLoading, error, emptyHint } = useCueSetlist();
+  const { track, isLoading, error, emptyHint, inBlank } = useCueSetlist();
+  // In a blank cue (MC talk, intermission) the whole card fades out until the next song.
   return (
-    <div className={pageClass(widgetStyle)}>
+    <div
+      className={`${pageClass(widgetStyle)} transition-opacity duration-700 ${inBlank ? "opacity-0" : "opacity-100"}`}
+    >
       <NowPlayingWidget
         track={track}
         isLoading={isLoading}
@@ -177,6 +181,7 @@ function App() {
       <Route path="/stream-banner" element={<StreamBannerOverlay />} />
       {/* No RequireAuth: the cue panel only talks to the visitor's own local OBS. */}
       <Route path="/cue/control" element={<CueControl />} />
+      <Route path="/cue/subtitles" element={<CueSubtitlesOverlay />} />
       <Route
         path="/stream-banner/control"
         element={

@@ -11,6 +11,12 @@ export interface Cue {
   artUrl: string | null;
   /** OBS scene to switch to when this song starts, or null to leave the scene alone. */
   scene: string | null;
+  /**
+   * A gap with no song (MC talk, intermission): while the video is in it, Now Playing is
+   * hidden, and it never appears in Up Next or the Queue Strip. `title` is an optional
+   * label for the control panel only.
+   */
+  blank: boolean;
 }
 
 /**

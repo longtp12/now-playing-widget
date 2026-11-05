@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import OBSWebSocket, { OBSWebSocketError, type OBSRequestTypes } from 'obs-websocket-js';
 import { toCueShow, type ObsConnection } from '../lib/cueSheet';
 import { toCueRoom, type CueRoom } from '../lib/cueRemote';
+import { toCueSubtitles } from '../lib/subtitles';
 import type { CueShow } from '../types/cue';
+import type { CueSubtitles } from '../types/subtitles';
 
 const RETRY_MS = 3_000;
 const MEDIA_POLL_MS = 500;
@@ -16,6 +18,9 @@ const SHOW_CHANGED_EVENT = 'now-playing-widget/cue-show-changed';
 /** The remote-helper invite, shared by every control panel open on this OBS. */
 const ROOM_SLOT = 'now-playing-widget.cueRoom';
 const ROOM_CHANGED_EVENT = 'now-playing-widget/cue-room-changed';
+/** Subtitles for /cue/subtitles; a slot of their own so the other overlays never load them. */
+const SUBTITLES_SLOT = 'now-playing-widget.cueSubtitles';
+const SUBTITLES_CHANGED_EVENT = 'now-playing-widget/cue-subtitles-changed';
 
 /** Input kinds that report a playback cursor: Media Source and VLC Video Source. */
 const MEDIA_INPUT_KINDS = new Set(['ffmpeg_source', 'vlc_source']);
@@ -58,6 +63,12 @@ export interface UseObsOptions {
   onSceneRenamed?: (oldName: string, newName: string) => void;
   /** Also read the remote-helper invite stored in OBS. Only the control panel needs it. */
   room?: boolean;
+  /** Also read the subtitles stored in OBS. Only the subtitle overlay and the control panel need them. */
+  subtitles?: boolean;
+  /** How often to ask OBS for the video position (default 500 ms). */
+  mediaPollMs?: number;
+  /** Only re-baseline the cursor when OBS disagrees with our extrapolation by more than this (default 300 ms). */
+  driftMs?: number;
 }
 
 export interface UseObsResult {
@@ -94,6 +105,10 @@ export interface UseObsResult {
   room: CueRoom | null;
   /** Stores (or with null, deletes) the invite and tells every open control panel. */
   saveRoom: (room: CueRoom | null) => Promise<void>;
+  /** The stored subtitles, or null. Always null unless the `subtitles` option is set. */
+  subtitles: CueSubtitles | null;
+  /** Stores (or with null, deletes) the subtitles and tells every open subtitle overlay. */
+  saveSubtitles: (subtitles: CueSubtitles | null) => Promise<void>;
 }
 
 /** What the cue control panel needs, whether it talks to OBS itself or through the streamer's panel. */
@@ -149,7 +164,14 @@ function describeConnectError(err: unknown, port: number): string {
  */
 export function useObs(
   { port, password }: ObsConnection,
-  { scenes: trackScenes = false, onSceneRenamed, room: trackRoom = false }: UseObsOptions = {},
+  {
+    scenes: trackScenes = false,
+    onSceneRenamed,
+    room: trackRoom = false,
+    subtitles: trackSubtitles = false,
+    mediaPollMs = MEDIA_POLL_MS,
+    driftMs = DRIFT_MS,
+  }: UseObsOptions = {},
 ): UseObsResult {
   const obsRef = useRef<OBSWebSocket | null>(null);
   const [status, setStatus] = useState<ObsStatus>('connecting');
@@ -157,6 +179,7 @@ export function useObs(
   const [show, setShow] = useState<CueShow | null>(null);
   const [showLoaded, setShowLoaded] = useState(false);
   const [room, setRoom] = useState<CueRoom | null>(null);
+  const [subtitles, setSubtitles] = useState<CueSubtitles | null>(null);
   const [media, setMedia] = useState<MediaStatus | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const mediaRef = useRef<MediaStatus | null>(null);
@@ -193,6 +216,16 @@ export function useObs(
       }
     }
 
+    async function loadSubtitles() {
+      if (!trackSubtitles) return;
+      try {
+        const { slotValue } = await obs.call('GetPersistentData', { realm: SHOW_REALM, slotName: SUBTITLES_SLOT });
+        if (!cancelled) setSubtitles(toCueSubtitles(slotValue));
+      } catch (err) {
+        console.error('[useObs] reading the subtitles failed:', err);
+      }
+    }
+
     function scheduleRetry() {
       clearTimeout(retryTimer);
       retryTimer = setTimeout(() => void connect(), RETRY_MS);
@@ -208,7 +241,7 @@ export function useObs(
         isOpen = true;
         setStatus('connected');
         setError(null);
-        await Promise.all([loadShow(), loadRoom()]);
+        await Promise.all([loadShow(), loadRoom(), loadSubtitles()]);
       } catch (err) {
         if (cancelled) return;
         setStatus('error');
@@ -229,6 +262,7 @@ export function useObs(
     obs.on('CustomEvent', ({ eventData }) => {
       if (eventData.type === SHOW_CHANGED_EVENT) void loadShow();
       if (eventData.type === ROOM_CHANGED_EVENT) void loadRoom();
+      if (eventData.type === SUBTITLES_CHANGED_EVENT) void loadSubtitles();
     });
 
     void connect();
@@ -240,7 +274,7 @@ export function useObs(
       void obs.disconnect();
       if (obsRef.current === obs) obsRef.current = null;
     };
-  }, [port, password, trackRoom]);
+  }, [port, password, trackRoom, trackSubtitles]);
 
   // ── Media cursor polling ───────────────────────────────────────────────────
   const sourceName = show?.sourceName ?? '';
@@ -278,7 +312,7 @@ export function useObs(
           !prev ||
           prev.state !== next.state ||
           prev.durationMs !== next.durationMs ||
-          Math.abs(mediaCursorNow(prev, now) - next.cursorMs) > DRIFT_MS
+          Math.abs(mediaCursorNow(prev, now) - next.cursorMs) > driftMs
         ) {
           update(next);
         }
@@ -298,13 +332,13 @@ export function useObs(
 
     pollNowRef.current = () => void poll();
     void poll();
-    const id = setInterval(() => void poll(), MEDIA_POLL_MS);
+    const id = setInterval(() => void poll(), mediaPollMs);
     return () => {
       cancelled = true;
       pollNowRef.current = () => {};
       clearInterval(id);
     };
-  }, [status, sourceName]);
+  }, [status, sourceName, mediaPollMs, driftMs]);
 
   // ── Scenes (control panel only) ────────────────────────────────────────────
   const [scenes, setScenes] = useState<string[]>([]);
@@ -414,6 +448,19 @@ export function useObs(
     await obs.call('BroadcastCustomEvent', { eventData: { type: ROOM_CHANGED_EVENT } });
   }, []);
 
+  const saveSubtitles = useCallback(async (next: CueSubtitles | null) => {
+    const obs = obsRef.current;
+    if (!obs) throw new Error('Not connected to OBS');
+    await obs.call('SetPersistentData', {
+      realm: SHOW_REALM,
+      slotName: SUBTITLES_SLOT,
+      // OBS rejects a null slotValue as missing; an empty object reads back as "no subtitles".
+      slotValue: (next ?? {}) as unknown as OBSRequestTypes['SetPersistentData']['slotValue'],
+    });
+    setSubtitles(next);
+    await obs.call('BroadcastCustomEvent', { eventData: { type: SUBTITLES_CHANGED_EVENT } });
+  }, []);
+
   const listMediaInputs = useCallback(async (): Promise<MediaInput[]> => {
     const obs = obsRef.current;
     if (!obs) return [];
@@ -493,5 +540,7 @@ export function useObs(
     switchScene,
     room,
     saveRoom,
+    subtitles,
+    saveSubtitles,
   };
 }

@@ -135,7 +135,7 @@ There's no server of ours in the loop, so the deployed site only serves the page
    - Enter the port and password, then click **Connect**. Desktop Chrome may ask once to allow access to devices on your local network; allow it.
    - Pick the show video in the source dropdown.
    - Load the cues: drop a cue sheet, or the show video itself to use its chapter markers (see below).
-   - Check and fix them in the editor (Time | Artist | Title | Scene), then click **Use this cue sheet**. Lines a cue sheet couldn't read are listed with their line numbers.
+   - Check and fix them in the editor (Time | Artist | Title | Scene), then click **Use this cue sheet**. Drag a row's handle to move a song to another slot: the start times stay where they are, so this changes which song plays at each time. A new row that has no time yet moves on its own, so you can drag it into place and then type its time without changing the others. The timer button in a time box fills in where the show video is now (playing or paused), to the millisecond, so you can scrub to a song's start in OBS and grab it. Lines a cue sheet couldn't read are listed with their line numbers.
    - To change the live sheet later, click **Edit** on the song list, then **Save changes**. Nothing reaches the overlays until you save.
    - **Export** on the song list (or **Export .cue** in the editor, without saving to OBS) downloads the sheet as a `.cue` file with the artwork URLs and scenes, ready to load again on another computer.
    - Paste an artwork URL for each song. Each one saves when you leave the field.
@@ -148,6 +148,7 @@ Once the video source is picked, the panel's **Playback** section controls the v
 
 - **Two-click confirm:** jumps and Stop go out live, so the first click only arms the button (it turns amber and reads **Confirm** / **Jump?**). A second click within 3 s runs it. Play / pause and the 10 s nudges act on one click.
 - **Lead-in:** with **Jump 2 s before the song** on (the default), a jump lands 2 s before the song starts so it doesn't come in mid-beat. Untick it to land exactly on the cue. The setting is remembered in this browser.
+- **Jumps can start a little early:** OBS's Media Source can only start playing at a video keyframe, so a jump starts at the keyframe at or before the target, even with the lead-in off. In an encode with sparse keyframes (x264 releases often have one every 4–10 s), that can be a few seconds early. After a jump, the panel shows how early OBS started when it's more than 0.3 s off. The overlays follow the real position, so they switch songs when the video actually gets there.
 - **Stopped video:** OBS can't seek a stopped video, so a jump restarts the video first, then seeks.
 
 ### Scene switching
@@ -197,10 +198,20 @@ PERFORMER "Default Artist"
 # lines starting with # are ignored
 0:00 Some Artist - First Song
 3:12 Other Artist - Second Song
+6:40 - MC talk
 1:02:45 Third Artist - Encore
 ```
 
 `docs/example-show.cue` is a small sample to try.
+
+#### Blanks
+
+A blank is a stretch of the video that isn't a song, such as MC talk, an intermission or a costume change. From a blank's start time until the next song, Now Playing fades out. Up Next keeps showing the next song, and blanks never appear in Up Next or the Queue Strip, whose song numbers skip them. A blank can still switch the OBS scene.
+
+- **Editor:** **Add blank**, or the eye-off button on any row to turn a song into a blank and back. Its label (optional, e.g. "MC") only shows in the panel.
+- **Plain text:** a time on its own, or a time followed by `-` and an optional label (`6:40 -`, `6:40 - MC talk`).
+- **Standard CUE:** `REM BLANK` inside the track. Its `TITLE` is the label. Exports write it this way.
+- **Video chapters:** a chapter named `-` or `- MC talk`, or with no name.
 
 ### Cues from video chapter markers
 
@@ -218,7 +229,32 @@ Only the chapter list is read, not the video itself: [MediaInfo](https://mediaar
 
 The OBS port (only when it isn't 4455) and the password go after the `#`. Browsers never send that part of the URL to the website, so the password stays out of the hosting provider's logs. `?style=compact` / `?style=overlay` work as usual: put them before the `#`.
 
-Before the first cue, Now Playing is empty and Up Next shows song 1. When the video stops, Now Playing shows "Waiting for the video…".
+Before the first cue, Now Playing is empty and Up Next shows song 1. During a [blank](#blanks), Now Playing is hidden. When the video stops, Now Playing shows "Waiting for the video…".
+
+### Subtitles
+
+An OBS Media Source can't show the soft subtitles inside a video file. The `/cue/subtitles` overlay shows them instead, as a transparent browser source on top of the video that follows the same playback position as the other cue overlays.
+
+1. In **Subtitles** on `/cue/control`, drop the show video (or click **Rip from video**). The text subtitle tracks (ASS / SSA / SRT / WebVTT) are read straight from the MKV / WebM in the browser. Nothing is uploaded, and no ffmpeg is needed. Files muxed with mkvmerge index every subtitle line, so even a 15 GB Blu-ray remux takes under a second. Other files are scanned end to end, with a progress bar and a Cancel button.
+2. Pick the tracks to keep. Each one shows its line count and first lines. Optionally switch off ASS styles you don't want, such as `Sign` for on-screen text. Then click **Save to OBS**. The subtitles are stored in OBS like the cue sheet, and every open subtitle overlay switches to them at once.
+3. Copy a track's URL and add it in OBS as a **Browser source** (1920×1080) above the show video in the same scene.
+
+```
+/cue/subtitles?track=en#obsPassword=…
+```
+
+| Param | Default | |
+|---|---|---|
+| `track` | first track | Track id from the panel (`en`, `ja`, `zh-hans`, …); a language code also matches |
+| `pos` | `bottom` | `top` swaps the slots: dialogue at the top, lines the file places at the top go to the bottom |
+| `size` | `48` | Font size in px (12–200) |
+| `box` | off | `box=1`: white text on a dark caption box instead of an outline |
+| `offset` | `0` | Extra ms for this overlay only; positive shows lines later |
+
+- **Look:** our own style (bold white text with a black outline), not the file's ASS fonts and effects. Override tags and karaoke timing are stripped. Lines the file places at the top (ASS alignment 7–9 or `{\an8}`) appear at the top.
+- **Sync:** the overlay asks OBS for the video position four times a second. Between polls it sleeps until the next line starts or ends, so lines change on time rather than on the next poll. If they look early or late against the picture on stream, use **Sync offset** in the panel (0.1 s steps, applies to every subtitle overlay).
+- **Not supported:** image subtitles (Blu-ray PGS, DVD VobSub), and subtitles inside MP4 files. For those, extract a text track with ffmpeg (`ffmpeg -i show.mp4 -map 0:s:0 subs.srt`) and drop the `.srt` / `.ass` / `.vtt` on the panel instead.
+- The overlay never writes errors on stream. If nothing shows, check the browser source's console (right-click the source → Interact, or the OBS log).
 
 ---
 
@@ -287,11 +323,11 @@ supabase/
   schema.sql                   # All tables, RLS policies and realtime publications
   migrate-multiple-setlists.sql # One-off upgrade for databases created before multiple set lists
 src/
-  types/                       # lastfm, upnext (SetlistSong, ItunesTrack), cue, countdown, streamBanner
+  types/                       # lastfm, upnext (SetlistSong, ItunesTrack), cue, subtitles, countdown, streamBanner
   hooks/
     useLastFmNowPlaying.ts     # Polling, visibility handling, now-playing detection
     useExtensionNowPlaying.ts  # Supabase realtime row fed by the browser extension (?mode=extension)
-    useObs.ts                  # OBS WebSocket: show video cursor, cue show stored in OBS, scenes (?mode=cue)
+    useObs.ts                  # OBS WebSocket: show video cursor, cue show + subtitles stored in OBS, scenes (?mode=cue)
     useCueRoomHost.ts          # Cue mode remote helpers: relays the streamer's panel over Supabase broadcast
     useCueRoomClient.ts        # Cue mode remote helpers: a helper's view of the streamer's panel
     useCueSetlist.ts           # Current / next cue for the cue-mode overlays
@@ -326,10 +362,11 @@ src/
     QueueStripOverlay.tsx      # OBS overlay — songs after Up Next
     NowPlayingControl.tsx      # Extension-mode status, preview and clear (behind the TOTP gate)
     CueControl.tsx             # Cue mode: OBS connection, cue sheet, artwork, scenes, remote helpers (no login; helpers join by invite link)
+    CueSubtitlesOverlay.tsx    # Cue mode: /cue/subtitles, the show video's subtitles in sync with OBS
     GuestSpotlightOverlay.tsx / GuestSpotlightControl.tsx
     CountdownOverlay.tsx / CountdownControl.tsx
     StreamBannerOverlay.tsx / StreamBannerControl.tsx
-  lib/                         # setlistIO, rediscoverIO, resolveSong, generateSetlist, cueSheet, videoChapters, lastfm, supabaseClient, ...
+  lib/                         # setlistIO, rediscoverIO, resolveSong, generateSetlist, cueSheet, videoChapters, mkvSubtitles (subtitle rip), subtitles, lastfm, supabaseClient, ...
   server/                      # Code shared by the Vercel functions and the Vite dev middleware
   App.tsx                      # Routes; NowPlayingPage splits on ?mode=setlist / extension / cue
 ```

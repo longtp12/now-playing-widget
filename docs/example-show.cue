@@ -13,5 +13,9 @@ FILE "show.mp4" MP4
     REM SCENE "Scene"
     INDEX 01 00:30:00
   TRACK 03 AUDIO
+    TITLE "MC talk"
+    REM BLANK
+    INDEX 01 00:50:00
+  TRACK 04 AUDIO
     TITLE "Closing Song"
     INDEX 01 01:05:37

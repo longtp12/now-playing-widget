@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import {
   Check,
-  Copy,
   Download,
+  EyeOff,
   FastForward,
   FileText,
+  GripVertical,
   Film,
   ImageOff,
   Link,
@@ -21,6 +22,7 @@ import {
   SkipBack,
   SkipForward,
   Square,
+  Timer,
   Trash2,
   UserPen,
   X,
@@ -36,10 +38,12 @@ import {
   formatCueTime,
   formatCueTimeExact,
   mergeArtwork,
+  moveCueRow,
   newDraftRow,
   parseCueSheet,
+  parseCueLabel,
   parseCueTime,
-  splitArtistTitle,
+  songNumbers,
   withPreviousScenes,
   type CueDraftRow,
   type CueParseError,
@@ -63,31 +67,38 @@ import {
 import { useCueRoomHost, type UseCueRoomHostResult } from '../hooks/useCueRoomHost';
 import { useCueRoomClient } from '../hooks/useCueRoomClient';
 import type { Cue, CueShow } from '../types/cue';
+import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  TouchSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from '@dnd-kit/core';
+import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import { CueSubtitlesSection } from '../components/CueSubtitlesSection';
+import {
+  ARMED_BUTTON,
+  CopyField,
+  DANGER_BUTTON,
+  FIELD,
+  FIELD_BASE,
+  GHOST_BUTTON,
+  PANEL,
+  PRIMARY_BUTTON,
+  SectionLabel,
+} from '../components/cuePanelUi';
+import { useConfirm } from '../hooks/useConfirm';
 
 // ── Shared styles ─────────────────────────────────────────────────────────────
 
-const PANEL = 'mb-6 rounded-lg border border-[#2a2a2a] bg-[#161616] p-4';
-// Shape only — add one text size + color per use.
-const FIELD_BASE =
-  'box-border min-w-0 rounded-md border border-[#2a2a2a] bg-[#111] px-2.5 py-[7px] outline-none focus:border-white/30 disabled:opacity-40';
-const FIELD = `${FIELD_BASE} text-[13px] text-white`;
-// Shape only — pair with exactly one color set below.
-const BUTTON_BASE =
-  'flex cursor-pointer items-center gap-1.5 rounded-md border bg-transparent px-3 py-[7px] text-[13px] font-semibold disabled:cursor-default disabled:opacity-40';
-const GHOST_BUTTON = `${BUTTON_BASE} border-white/15 text-[#aaa] enabled:hover:text-white`;
-const PRIMARY_BUTTON = `${BUTTON_BASE} border-green-500/40 text-green-400 enabled:hover:bg-green-500/10`;
-const DANGER_BUTTON = `${BUTTON_BASE} border-red-500/40 text-red-400 enabled:hover:bg-red-500/10`;
-/** A button waiting for its confirming second click. */
-const ARMED_BUTTON = `${BUTTON_BASE} border-amber-400/70 text-amber-300`;
 // Compact per-song jump button: shape only, pair with one color set.
 const JUMP_BASE =
   'flex h-8 min-w-8 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-md border bg-transparent px-2 text-xs font-semibold disabled:cursor-default disabled:opacity-40';
 const JUMP_IDLE = `${JUMP_BASE} border-[#2a2a2a] text-[#888] enabled:hover:text-white`;
 const JUMP_ARMED = `${JUMP_BASE} border-amber-400/70 text-amber-300`;
-
-function SectionLabel({ children }: { readonly children: ReactNode }) {
-  return <div className="mb-2 text-[11px] font-bold tracking-wide text-[#777] uppercase">{children}</div>;
-}
 
 // ── Connection status indicator ───────────────────────────────────────────────
 
@@ -119,45 +130,6 @@ function ConnectionDot({ status, mode }: { readonly status: ObsStatus; readonly 
       <span className={`inline-block size-2 rounded-full ${DOT_COLORS[status]}`} />
       {DOT_LABELS[mode][status]}
     </span>
-  );
-}
-
-/** A read-only URL with a copy button. */
-function CopyField({ label, value }: { readonly label: string; readonly value: string }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const id = setTimeout(() => setCopied(false), 1500);
-    return () => clearTimeout(id);
-  }, [copied]);
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopied(true);
-    } catch {
-      // Clipboard blocked: the URL is still selectable in the field.
-    }
-  }
-  return (
-    <div className="flex items-center gap-2">
-      <span className="w-[84px] shrink-0 text-xs text-[#888]">{label}</span>
-      <input
-        readOnly
-        value={value}
-        onFocus={(e) => e.currentTarget.select()}
-        aria-label={`${label} URL`}
-        className={`${FIELD_BASE} flex-1 text-xs text-[#aaa]`}
-      />
-      <button
-        type="button"
-        onClick={() => void copy()}
-        aria-label={`Copy ${label} URL`}
-        title="Copy"
-        className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md border border-[#2a2a2a] bg-[#111] text-[#888] hover:text-white"
-      >
-        {copied ? <Check size={14} className="text-[#22c55e]" /> : <Copy size={14} />}
-      </button>
-    </div>
   );
 }
 
@@ -205,8 +177,10 @@ const AUTO_SCENE_STORAGE_KEY = 'cueControl.autoScene';
 const HELPER_NAME_STORAGE_KEY = 'cueControl.helperName';
 /** How far before a song's start a jump lands, so the song doesn't start mid-beat. */
 const LEAD_IN_MS = 2_000;
+/** How long after a jump to read back where OBS started, and how far off counts as a miss. */
+const JUMP_CHECK_DELAY_MS = 1_200;
+const JUMP_TOLERANCE_MS = 300;
 /** How long a first click stays armed, waiting for the confirming second click. */
-const CONFIRM_MS = 3_000;
 const NUDGE_MS = 10_000;
 /** Stable stand-in while no show is loaded, so effects keyed on the cues don't re-run every render. */
 const NO_CUES: Cue[] = [];
@@ -226,29 +200,6 @@ function storeFlag(key: string, on: boolean) {
   } catch {
     // Not remembering it is fine.
   }
-}
-
-/**
- * Two-click confirmation for actions the audience would notice: the first click arms
- * the action (keyed so only one is armed at a time), a second click within
- * `CONFIRM_MS` runs it.
- */
-function useConfirm() {
-  const [armed, setArmed] = useState<string | null>(null);
-  useEffect(() => {
-    if (!armed) return;
-    const id = setTimeout(() => setArmed(null), CONFIRM_MS);
-    return () => clearTimeout(id);
-  }, [armed]);
-  function confirm(key: string, run: () => void) {
-    if (armed === key) {
-      setArmed(null);
-      run();
-    } else {
-      setArmed(key);
-    }
-  }
-  return { armed, confirm };
 }
 
 function isHttpUrl(value: string): boolean {
@@ -389,9 +340,9 @@ interface BulkFields {
   artUrl?: string;
 }
 
-/** Sets the artist and/or the artwork on every song, for a show by one artist. */
-function applyBulk<T extends { artist: string; artUrl: string | null }>(items: T[], fields: BulkFields): T[] {
-  return items.map((item) => ({
+/** Sets the artist and/or the artwork on every song (not blanks), for a show by one artist. */
+function applyBulk<T extends { artist: string; artUrl: string | null; blank: boolean }>(items: T[], fields: BulkFields): T[] {
+  return items.map((item) => item.blank ? item : ({
     ...item,
     ...(fields.artist !== undefined ? { artist: fields.artist } : {}),
     ...(fields.artUrl !== undefined ? { artUrl: fields.artUrl } : {}),
@@ -485,34 +436,198 @@ interface CueDraft {
 
 // Mobile: time | artist | remove, with the title and then the scene under the artist.
 // From sm up: one line.
+// Drag handle | time | artist | remove. Mobile stacks the title and then the scene under the
+// artist; from sm up it's one line.
 const EDITOR_GRID =
-  'grid grid-cols-[84px_minmax(0,1fr)_32px] gap-x-2 sm:grid-cols-[96px_minmax(0,1fr)_minmax(0,1fr)_150px_32px]';
+  'grid grid-cols-[20px_104px_minmax(0,1fr)_68px] gap-x-2 sm:grid-cols-[20px_116px_minmax(0,1fr)_minmax(0,1fr)_150px_68px]';
+
+const ROW_ICON_BUTTON =
+  'flex size-8 cursor-pointer items-center justify-center rounded-md border bg-transparent';
+const BLANK_TOGGLE_ON = `${ROW_ICON_BUTTON} border-amber-400/40 text-amber-300`;
+const BLANK_TOGGLE_OFF = `${ROW_ICON_BUTTON} border-transparent text-[#888] hover:text-white`;
+
+interface CueRowProps {
+  readonly row: CueDraftRow;
+  readonly index: number;
+  readonly songNumber: number | null;
+  readonly problem: string | undefined;
+  readonly durationMs: number | null;
+  readonly scenes: string[];
+  readonly scenesKnown: boolean;
+  /** Where the show video is now, or null when OBS isn't playing it. */
+  readonly getVideoMs: (() => number) | null;
+  readonly onUpdate: (fields: Partial<CueDraftRow>) => void;
+  readonly onRemove: () => void;
+}
+
+function SortableCueRow({
+  row,
+  index: i,
+  songNumber,
+  problem,
+  durationMs,
+  scenes,
+  scenesKnown,
+  getVideoMs,
+  onUpdate,
+  onRemove,
+}: CueRowProps) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
+    id: row.id,
+  });
+  const startMs = parseCueTime(row.time);
+  const badTime = row.time.trim() !== '' && startMs === null;
+  const afterEnd = startMs !== null && durationMs !== null && startMs >= durationMs;
+
+  let rowColors = row.blank ? 'border-dashed border-[#3a3a3a] bg-[#161616]' : 'border-[#2a2a2a] bg-[#1e1e1e]';
+  if (isDragging) rowColors = 'relative z-10 border-[#555] bg-[#242424] shadow-[0_8px_24px_rgba(0,0,0,0.6)]';
+
+  return (
+    <li
+      ref={setNodeRef}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+      className={`${EDITOR_GRID} gap-y-1.5 rounded-md border p-2 ${rowColors}`}
+    >
+      <button
+        type="button"
+        ref={setActivatorNodeRef}
+        {...attributes}
+        {...listeners}
+        aria-label={`Move row ${i + 1}`}
+        title="Drag to move this song. Start times stay in place."
+        className="col-start-1 row-start-1 flex h-8 cursor-grab touch-none items-center justify-center rounded border-none bg-transparent p-0 text-[#555] hover:text-[#aaa] active:cursor-grabbing"
+      >
+        <GripVertical size={14} />
+      </button>
+      <div className="relative col-start-2 row-start-1">
+        <input
+          id={`cue-time-${row.id}`}
+          value={row.time}
+          onChange={(e) => onUpdate({ time: e.target.value })}
+          placeholder="m:ss"
+          aria-label={`Start time, row ${i + 1}`}
+          className={`${FIELD_BASE} w-full pr-8 font-mono text-[13px] ${badTime ? 'text-red-400' : 'text-white'}`}
+        />
+        <button
+          type="button"
+          disabled={!getVideoMs}
+          onClick={() => getVideoMs && onUpdate({ time: formatCueTimeExact(getVideoMs()) })}
+          aria-label={`Use the video's current time for row ${i + 1}`}
+          title={getVideoMs ? "Use the video's current time" : 'Play or pause the show video in OBS to grab its time'}
+          className="absolute top-1/2 right-1 flex size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded border-none bg-transparent p-0 text-[#777] enabled:hover:bg-white/10 enabled:hover:text-white disabled:cursor-default disabled:opacity-30"
+        >
+          <Timer size={14} />
+        </button>
+      </div>
+      {row.blank ? (
+        <input
+          value={row.title}
+          onChange={(e) => onUpdate({ title: e.target.value })}
+          placeholder="Blank: hidden on the overlays. Label (optional), e.g. MC"
+          aria-label={`Blank label, row ${i + 1}`}
+          className={`${FIELD_BASE} col-start-3 row-start-1 w-full text-[13px] text-[#aaa] italic sm:col-span-2`}
+        />
+      ) : (
+        <>
+          <input
+            value={row.artist}
+            onChange={(e) => onUpdate({ artist: e.target.value })}
+            placeholder={songNumber ? `Artist (song ${songNumber})` : 'Artist'}
+            aria-label={`Artist, row ${i + 1}`}
+            className={`${FIELD} col-start-3 row-start-1 w-full`}
+          />
+          <input
+            value={row.title}
+            onChange={(e) => onUpdate({ title: e.target.value })}
+            placeholder="Title"
+            aria-label={`Title, row ${i + 1}`}
+            className={`${FIELD} col-start-3 row-start-2 w-full sm:col-start-4 sm:row-start-1`}
+          />
+        </>
+      )}
+      <SceneSelect
+        value={row.scene}
+        scenes={scenes}
+        scenesKnown={scenesKnown}
+        disabled={false}
+        label={`OBS scene, row ${i + 1}`}
+        className={`col-start-3 w-full sm:col-start-5 sm:row-start-1 ${row.blank ? 'row-start-2' : 'row-start-3'}`}
+        onChange={(scene) => onUpdate({ scene })}
+      />
+      <div className="col-start-4 row-start-1 flex gap-1 sm:col-start-6">
+        <button
+          type="button"
+          onClick={() => onUpdate({ blank: !row.blank })}
+          aria-label={row.blank ? `Make row ${i + 1} a song` : `Make row ${i + 1} a blank`}
+          aria-pressed={row.blank}
+          title={row.blank ? 'Blank: hidden on the overlays. Click to make it a song' : 'Make this a blank (hidden on the overlays)'}
+          className={row.blank ? BLANK_TOGGLE_ON : BLANK_TOGGLE_OFF}
+        >
+          <EyeOff size={14} />
+        </button>
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-label={`Remove row ${i + 1}`}
+          title="Remove"
+          className={`${ROW_ICON_BUTTON} border-transparent text-[#888] hover:border-red-500/40 hover:text-red-400`}
+        >
+          <Trash2 size={14} />
+        </button>
+      </div>
+      {problem && <p className="col-span-full m-0 text-xs text-red-400">{problem}</p>}
+      {!problem && afterEnd && (
+        <p className="col-span-full m-0 text-xs text-amber-400">
+          Starts after the video ends ({formatCueTime(durationMs)})
+        </p>
+      )}
+    </li>
+  );
+}
 
 function CueSheetEditor({
   rows,
   durationMs,
   scenes,
   scenesKnown,
+  getVideoMs,
   onChange,
 }: {
   readonly rows: CueDraftRow[];
   readonly durationMs: number | null;
   readonly scenes: string[];
   readonly scenesKnown: boolean;
+  readonly getVideoMs: (() => number) | null;
   readonly onChange: (rows: CueDraftRow[]) => void;
 }) {
   const { problems } = draftRowsToCues(rows);
+  const numbers = songNumbers(rows);
   const [addedRowId, setAddedRowId] = useState<string | null>(null);
   useEffect(() => {
     if (addedRowId) document.getElementById(`cue-time-${addedRowId}`)?.focus();
   }, [addedRowId]);
 
+  // Same sensors as the set list panel: a 5 px drag with the mouse, a short hold on touch.
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 5 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+
+  function handleDragEnd({ active, over }: DragEndEvent) {
+    if (!over || active.id === over.id) return;
+    const from = rows.findIndex((r) => r.id === active.id);
+    const to = rows.findIndex((r) => r.id === over.id);
+    if (from < 0 || to < 0) return;
+    onChange(moveCueRow(rows, from, to));
+  }
+
   function update(id: string, fields: Partial<CueDraftRow>) {
     onChange(rows.map((row) => (row.id === id ? { ...row, ...fields } : row)));
   }
 
-  function addRow() {
-    const row = newDraftRow();
+  function addRow(blank = false) {
+    const row = newDraftRow({ blank });
     onChange([...rows, row]);
     setAddedRowId(row.id);
   }
@@ -521,76 +636,48 @@ function CueSheetEditor({
     <div>
       {/* px matches a row's p-2 plus its 1px border, so the labels line up with the inputs. */}
       <div className={`${EDITOR_GRID} mb-1 hidden px-[9px] text-[11px] font-semibold text-[#666] sm:grid`}>
+        <span />
         <span>Time</span>
         <span>Artist</span>
         <span>Title</span>
         <span>Scene</span>
       </div>
-      <ol className="m-0 mb-3 flex max-h-[420px] list-none flex-col gap-1.5 overflow-y-auto p-0">
-        {rows.map((row, i) => {
-          const problem = problems.get(row.id);
-          const startMs = parseCueTime(row.time);
-          const badTime = row.time.trim() !== '' && startMs === null;
-          const afterEnd = startMs !== null && durationMs !== null && startMs >= durationMs;
-          return (
-            <li key={row.id} className={`${EDITOR_GRID} gap-y-1.5 rounded-md border border-[#2a2a2a] bg-[#1e1e1e] p-2`}>
-              <input
-                id={`cue-time-${row.id}`}
-                value={row.time}
-                onChange={(e) => update(row.id, { time: e.target.value })}
-                placeholder="m:ss"
-                aria-label={`Start time, row ${i + 1}`}
-                className={`${FIELD_BASE} col-start-1 row-start-1 w-full font-mono text-[13px] ${badTime ? 'text-red-400' : 'text-white'}`}
-              />
-              <input
-                value={row.artist}
-                onChange={(e) => update(row.id, { artist: e.target.value })}
-                placeholder="Artist"
-                aria-label={`Artist, row ${i + 1}`}
-                className={`${FIELD} col-start-2 row-start-1 w-full`}
-              />
-              <input
-                value={row.title}
-                onChange={(e) => update(row.id, { title: e.target.value })}
-                placeholder="Title"
-                aria-label={`Title, row ${i + 1}`}
-                className={`${FIELD} col-start-2 row-start-2 w-full sm:col-start-3 sm:row-start-1`}
-              />
-              <SceneSelect
-                value={row.scene}
+      <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
+        <SortableContext items={rows.map((r) => r.id)} strategy={verticalListSortingStrategy}>
+          <ol className="m-0 mb-3 flex max-h-[420px] list-none flex-col gap-1.5 overflow-y-auto p-0">
+            {rows.map((row, i) => (
+              <SortableCueRow
+                key={row.id}
+                row={row}
+                index={i}
+                songNumber={numbers[i]}
+                problem={problems.get(row.id)}
+                durationMs={durationMs}
                 scenes={scenes}
                 scenesKnown={scenesKnown}
-                disabled={false}
-                label={`OBS scene, row ${i + 1}`}
-                className="col-start-2 row-start-3 w-full sm:col-start-4 sm:row-start-1"
-                onChange={(scene) => update(row.id, { scene })}
+                getVideoMs={getVideoMs}
+                onUpdate={(fields) => update(row.id, fields)}
+                onRemove={() => onChange(rows.filter((r) => r.id !== row.id))}
               />
-              <button
-                type="button"
-                onClick={() => onChange(rows.filter((r) => r.id !== row.id))}
-                aria-label={`Remove row ${i + 1}`}
-                title="Remove"
-                className="col-start-3 row-start-1 flex size-8 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-[#888] hover:border-red-500/40 hover:text-red-400 sm:col-start-5"
-              >
-                <Trash2 size={14} />
-              </button>
-              {problem && <p className="col-span-full m-0 text-xs text-red-400">{problem}</p>}
-              {!problem && afterEnd && (
-                <p className="col-span-full m-0 text-xs text-amber-400">
-                  Starts after the video ends ({formatCueTime(durationMs)})
-                </p>
-              )}
-            </li>
-          );
-        })}
-      </ol>
+            ))}
+          </ol>
+        </SortableContext>
+      </DndContext>
       <div className="mb-3 flex flex-wrap items-center gap-3">
-        <button type="button" onClick={addRow} className={GHOST_BUTTON}>
+        <button type="button" onClick={() => addRow()} className={GHOST_BUTTON}>
           <Plus size={14} />
           Add song
         </button>
+        <button type="button" onClick={() => addRow(true)} className={GHOST_BUTTON}>
+          <EyeOff size={14} />
+          Add blank
+        </button>
         <p className="m-0 text-xs text-[#666]">
-          Times like <code>3:12</code>, <code>1:02:45</code> or <code>3:12.500</code>. Songs are saved in time order.
+          Times like <code>3:12</code>, <code>1:02:45</code> or <code>3:12.500</code>, or{' '}
+          <Timer size={11} className="inline align-[-1px]" /> to use where the video is now. Songs are saved in time order. A
+          blank (MC talk, intermission) hides Now Playing from its time until the next song. Drag{' '}
+          <GripVertical size={11} className="inline align-[-1px]" /> to move a song to another slot: the start times
+          stay where they are.
         </p>
       </div>
     </div>
@@ -741,7 +828,7 @@ function CueControlPanel({
         label: file.name,
         name: stripExtension(file.name),
         rows: withPreviousScenes(
-          chapters.map((c) => newDraftRow({ time: formatCueTimeExact(c.startMs), ...splitArtistTitle(c.title) })),
+          chapters.map((c) => newDraftRow({ time: formatCueTimeExact(c.startMs), ...parseCueLabel(c.title) })),
           show?.cues ?? [],
         ),
         skipped: [],
@@ -792,7 +879,7 @@ function CueControlPanel({
     const what = [fields.artist !== undefined && `artist "${fields.artist}"`, fields.artUrl !== undefined && 'the artwork']
       .filter(Boolean)
       .join(' and ');
-    if (!window.confirm(`Set ${what} on all ${show.cues.length} songs? The overlays update right away.`)) return false;
+    if (!window.confirm(`Set ${what} on all ${show.cues.filter((c) => !c.blank).length} songs? The overlays update right away.`)) return false;
     return save({ ...show, cues: applyBulk(show.cues, fields) });
   }
 
@@ -811,6 +898,10 @@ function CueControlPanel({
   // ── Live position ──
   useTicker(media?.state === 'playing', 250);
   const cues = show?.cues ?? NO_CUES;
+  const numbers = songNumbers(cues);
+  const songCount = cues.filter((c) => !c.blank).length;
+  const draftBlankCount = draft?.rows.filter((r) => r.blank).length ?? 0;
+  const draftSongCount = (draft?.rows.length ?? 0) - draftBlankCount;
   const cursor = media ? mediaCursorNow(media) : null;
   const currentIndex = media && media.state !== 'stopped' && cursor !== null ? currentCueIndex(cues, cursor) : -1;
   const nextCue = cursor !== null && media?.state !== 'stopped' ? cues[currentIndex + 1] : undefined;
@@ -836,9 +927,39 @@ function CueControlPanel({
     });
   }
 
+  // After a jump, check where OBS actually started. A Media Source (ffmpeg) seeks to the
+  // keyframe at or before the target and plays from there, so in a video with sparse
+  // keyframes it can start seconds early; say so instead of leaving it a mystery.
+  const mediaRef = useRef(media);
+  useEffect(() => {
+    mediaRef.current = media;
+  }, [media]);
+  const [jumpNote, setJumpNote] = useState<string | null>(null);
+  const jumpCheckRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(jumpCheckRef.current), []);
+
   function jumpTo(index: number) {
     const cue = cues[index];
-    if (cue) runPlayback(() => seekMedia(Math.max(0, cue.startMs - leadInMs)));
+    if (!cue) return;
+    const targetMs = Math.max(0, cue.startMs - leadInMs);
+    clearTimeout(jumpCheckRef.current);
+    setJumpNote(null);
+    runPlayback(async () => {
+      await seekMedia(targetMs);
+      const seekedAt = Date.now();
+      jumpCheckRef.current = setTimeout(() => {
+        const now = mediaRef.current;
+        if (!now || now.state === 'stopped') return;
+        // Where the video was at the moment of the seek, extrapolated back from OBS's latest report.
+        const offBy = mediaCursorNow(now, seekedAt) - targetMs;
+        if (Math.abs(offBy) < JUMP_TOLERANCE_MS) return;
+        const what = leadInMs ? 'the lead-in' : 'the song';
+        setJumpNote(
+          `Started ${(Math.abs(offBy) / 1000).toFixed(1)} s ${offBy < 0 ? 'before' : 'after'} ${what}: ` +
+            'a Media Source can only start at the nearest keyframe.',
+        );
+      }, JUMP_CHECK_DELAY_MS);
+    });
   }
 
   // Counts a song as current from its lead-in, so pressing Next again after a jump
@@ -1005,7 +1126,9 @@ function CueControlPanel({
             )}
             <p className="m-0 mb-3 text-[13px] text-[#aaa]">
               {currentIndex >= 0
-                ? `Song ${currentIndex + 1} of ${cues.length}: ${cues[currentIndex].title}`
+                ? cues[currentIndex].blank
+                  ? `Blank${cues[currentIndex].title ? `: ${cues[currentIndex].title}` : ''} · overlays hidden`
+                  : `Song ${numbers[currentIndex]} of ${songCount}: ${cues[currentIndex].title}`
                 : cues.length > 0
                   ? 'Before the first song'
                   : 'No cue sheet loaded'}
@@ -1086,6 +1209,7 @@ function CueControlPanel({
                 : 'Jumps and Stop need a second click to confirm.'}
             </p>
             {playbackError && <p className="mt-2 mb-0 text-xs text-red-400">{playbackError}</p>}
+            {jumpNote && <p className="mt-2 mb-0 text-xs text-amber-400">{jumpNote}</p>}
             {activity && (
               <p className="mt-2 mb-0 truncate text-xs text-[#888]">
                 Last: <span className="font-semibold text-[#aaa]">{activity.by}</span> · {activity.text} ·{' '}
@@ -1156,15 +1280,17 @@ function CueControlPanel({
               ))}
               <p className="m-0 text-xs text-[#666]">
                 Standard CUE (<code>TRACK</code> / <code>TITLE</code> / <code>PERFORMER</code> /{' '}
-                <code>INDEX 01 mm:ss:ff</code>), one <code>mm:ss Artist - Title</code> per line, or an MP4 / MOV /
+                <code>INDEX 01 mm:ss:ff</code>), one <code>mm:ss Artist - Title</code> per line (<code>mm:ss -</code> for a
+                blank), or an MP4 / MOV /
                 MKV / WebM with chapters. Only the video&apos;s chapter list is read; the file stays on this computer.
               </p>
             </div>
           ) : (
             <div>
               <p className="m-0 mb-2 text-[13px] text-[#aaa]">
-                <strong className="text-white">{draft.label}</strong> · {draft.rows.length}{' '}
-                {draft.rows.length === 1 ? 'song' : 'songs'}
+                <strong className="text-white">{draft.label}</strong> · {draftSongCount}{' '}
+                {draftSongCount === 1 ? 'song' : 'songs'}
+                {draftBlankCount > 0 && ` · ${draftBlankCount} ${draftBlankCount === 1 ? 'blank' : 'blanks'}`}
                 {draft.skipped.length > 0 && (
                   <span className="text-amber-400">
                     {' '}
@@ -1182,9 +1308,9 @@ function CueControlPanel({
                   ))}
                 </ul>
               )}
-              {draft.rows.length > 1 && (
+              {draftSongCount > 1 && (
                 <ApplyToAllBar
-                  count={draft.rows.length}
+                  count={draftSongCount}
                   disabled={false}
                   onApply={(fields) => {
                     // Only the draft changes; nothing reaches OBS until the draft is saved.
@@ -1198,6 +1324,7 @@ function CueControlPanel({
                 durationMs={draft.videoDurationMs ?? media?.durationMs ?? null}
                 scenes={scenes}
                 scenesKnown={connected}
+                getVideoMs={media && media.state !== 'stopped' ? () => mediaCursorNow(mediaRef.current ?? media) : null}
                 onChange={(rows) => setDraft({ ...draft, rows })}
               />
               <p className="m-0 mb-3 text-xs text-[#888]">
@@ -1240,7 +1367,10 @@ function CueControlPanel({
         {showLoaded && cues.length > 0 && (
           <section className={PANEL}>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
-              <SectionLabel>Songs · {cues.length}</SectionLabel>
+              <SectionLabel>
+                Songs · {songCount}
+                {songCount < cues.length && ` · ${cues.length - songCount} ${cues.length - songCount === 1 ? 'blank' : 'blanks'}`}
+              </SectionLabel>
               <div className="flex flex-wrap gap-2">
                 <button type="button" disabled={draft !== null} onClick={editLiveShow} className={GHOST_BUTTON}>
                   <Pencil size={14} />
@@ -1276,55 +1406,72 @@ function CueControlPanel({
               the show. Hosts that block cross-origin requests still show the art, but the card glow falls back to
               blue.
             </p>
-            {cues.length > 1 && (
-              <ApplyToAllBar count={cues.length} disabled={!connected || draft !== null} onApply={applyToLiveShow} />
+            {songCount > 1 && (
+              <ApplyToAllBar count={songCount} disabled={!connected || draft !== null} onApply={applyToLiveShow} />
             )}
             <ol className="m-0 flex list-none flex-col gap-1.5 p-0">
               {cues.map((cue, i) => {
                 const isCurrent = i === currentIndex;
+                const label = cue.blank ? cue.title || 'Blank' : cue.title;
                 return (
                   <li
                     key={cue.trackNumber}
                     className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border px-2.5 py-2 ${
-                      isCurrent ? 'border-green-500/40 bg-green-500/[0.06]' : 'border-[#2a2a2a] bg-[#1e1e1e]'
+                      isCurrent
+                        ? 'border-green-500/40 bg-green-500/[0.06]'
+                        : cue.blank
+                          ? 'border-dashed border-[#3a3a3a] bg-[#161616]'
+                          : 'border-[#2a2a2a] bg-[#1e1e1e]'
                     }`}
                   >
                     <button
                       type="button"
                       disabled={!canControl}
                       onClick={() => confirm(`jump-${cue.trackNumber}`, () => jumpTo(i))}
-                      aria-label={`Jump to ${cue.title}`}
-                      title={leadIn ? `Jump to ${LEAD_IN_MS / 1000} s before this song` : 'Jump to this song'}
+                      aria-label={`Jump to ${label}`}
+                      title={leadIn ? `Jump to ${LEAD_IN_MS / 1000} s before this ${cue.blank ? 'blank' : 'song'}` : `Jump to this ${cue.blank ? 'blank' : 'song'}`}
                       className={armed === `jump-${cue.trackNumber}` ? JUMP_ARMED : JUMP_IDLE}
                     >
                       <Play size={14} />
                       {armed === `jump-${cue.trackNumber}` && 'Jump?'}
                     </button>
-                    <span className="w-6 shrink-0 text-xs text-[#666]">{cue.trackNumber}</span>
+                    <span className="flex w-6 shrink-0 text-xs text-[#666]">
+                      {cue.blank ? <EyeOff size={13} aria-label="Blank" /> : numbers[i]}
+                    </span>
                     <span className="w-14 shrink-0 font-mono text-xs text-[#888]">{formatCueTime(cue.startMs)}</span>
                     <div className="flex min-w-[160px] flex-1 flex-col">
-                      <span className="truncate text-[13px] font-semibold text-white">{cue.title}</span>
-                      <span className="truncate text-xs text-[#aaa]">{cue.artist || '—'}</span>
+                      <span className={`truncate text-[13px] font-semibold ${cue.blank ? 'text-[#888] italic' : 'text-white'}`}>
+                        {label}
+                      </span>
+                      <span className="truncate text-xs text-[#aaa]">
+                        {cue.blank ? 'Hidden on the overlays' : cue.artist || '—'}
+                      </span>
                       {isCurrent && nextCue && cursor !== null && (
                         <span className="text-[11px] text-green-400">
-                          Now playing · next in {formatCueTime(nextCue.startMs - cursor)}
+                          {cue.blank ? 'Now in blank' : 'Now playing'} · next in {formatCueTime(nextCue.startMs - cursor)}
                         </span>
                       )}
-                      {isCurrent && !nextCue && <span className="text-[11px] text-green-400">Now playing · last song</span>}
+                      {isCurrent && !nextCue && (
+                        <span className="text-[11px] text-green-400">
+                          {cue.blank ? 'Now in blank · last cue' : 'Now playing · last song'}
+                        </span>
+                      )}
                     </div>
                     <div className="flex w-full min-w-0 sm:w-auto sm:flex-[1.3]">
-                      <ArtworkInput
-                        cue={cue}
-                        disabled={!connected || draft !== null}
-                        onSave={(artUrl) => saveArtwork(cue.trackNumber, artUrl)}
-                      />
+                      {!cue.blank && (
+                        <ArtworkInput
+                          cue={cue}
+                          disabled={!connected || draft !== null}
+                          onSave={(artUrl) => saveArtwork(cue.trackNumber, artUrl)}
+                        />
+                      )}
                     </div>
                     <SceneSelect
                       value={cue.scene}
                       scenes={scenes}
                       scenesKnown={connected}
                       disabled={!connected || draft !== null}
-                      label={`OBS scene for ${cue.title}`}
+                      label={`OBS scene for ${label}`}
                       className="w-full sm:w-[160px] sm:shrink-0"
                       onChange={(scene) => saveScene(cue.trackNumber, scene)}
                     />
@@ -1543,7 +1690,7 @@ function RemoteHelpersSection({
 function LocalCueControl() {
   const [conn, setConn] = useState<ObsConnection>(loadConnection);
   const [renamedScene, setRenamedScene] = useState<SceneRename | null>(null);
-  const obs = useObs(conn, { scenes: true, room: true, onSceneRenamed: followSceneRename });
+  const obs = useObs(conn, { scenes: true, room: true, subtitles: true, onSceneRenamed: followSceneRename });
   const [autoScene, setAutoScene] = useState(() => loadFlag(AUTO_SCENE_STORAGE_KEY, false));
   const changeAutoScene = useCallback((on: boolean) => {
     setAutoScene(on);
@@ -1585,6 +1732,14 @@ function LocalCueControl() {
     >
       <RemoteHelpersSection host={host} connected={obs.status === 'connected'} />
       <OverlayUrlsSection conn={conn} />
+      <CueSubtitlesSection
+        conn={conn}
+        connected={obs.status === 'connected'}
+        sourceName={obs.show?.sourceName ?? ''}
+        media={obs.media}
+        subtitles={obs.subtitles}
+        saveSubtitles={obs.saveSubtitles}
+      />
     </CueControlPanel>
   );
 }
