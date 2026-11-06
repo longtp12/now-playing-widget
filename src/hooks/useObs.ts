@@ -259,10 +259,14 @@ export function useObs(
       setError(describeConnectError(null, port));
       scheduleRetry();
     });
-    obs.on('CustomEvent', ({ eventData }) => {
-      if (eventData.type === SHOW_CHANGED_EVENT) void loadShow();
-      if (eventData.type === ROOM_CHANGED_EVENT) void loadRoom();
-      if (eventData.type === SUBTITLES_CHANGED_EVENT) void loadSubtitles();
+    // obs-websocket-js types this payload as { eventData }, but at runtime the handler gets
+    // the broadcast eventData itself ({ type }). Accept both so a library fix can't break it.
+    obs.on('CustomEvent', (payload) => {
+      const raw = payload as unknown as { type?: unknown; eventData?: { type?: unknown } } | undefined;
+      const type = raw?.type ?? raw?.eventData?.type;
+      if (type === SHOW_CHANGED_EVENT) void loadShow();
+      if (type === ROOM_CHANGED_EVENT) void loadRoom();
+      if (type === SUBTITLES_CHANGED_EVENT) void loadSubtitles();
     });
 
     void connect();
