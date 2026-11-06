@@ -100,7 +100,8 @@ function useTick(active: boolean, ms: number) {
 }
 
 export interface CueSubtitlesSectionProps {
-  conn: ObsConnection;
+  /** OBS connection for the overlay URLs. A remote helper has none, so their panel shows no URLs. */
+  conn?: ObsConnection;
   connected: boolean;
   /** The show video OBS plays, which the subtitle overlay follows. */
   sourceName: string;
@@ -234,6 +235,9 @@ export function CueSubtitlesSection({
     if (!subtitles) return;
     void run(() => saveSubtitles({ ...subtitles, hiddenStyles: { ...subtitles.hiddenStyles, [trackId]: hidden } }));
   }
+
+  // Lines up the preview with the URL field's input; without URLs there's nothing to line up with.
+  const indent = conn ? 'ml-[92px]' : '';
 
   const playing = media?.state === 'playing';
   useTick(Boolean(subtitles) && !draft && playing, PREVIEW_TICK_MS);
@@ -448,18 +452,20 @@ export function CueSubtitlesSection({
                   return (
                     <div key={track.id}>
                       <p className="m-0 mb-1 text-xs font-semibold text-[#ddd]">{trackLabel(track)}</p>
-                      <CopyField
-                        label={track.id}
-                        value={buildOverlayUrl(window.location.origin, '/cue/subtitles', conn, `track=${track.id}`)}
-                      />
-                      <div className="mt-1 ml-[92px] min-h-[18px] truncate text-xs text-[#888]">
+                      {conn && (
+                        <CopyField
+                          label={track.id}
+                          value={buildOverlayUrl(window.location.origin, '/cue/subtitles', conn, `track=${track.id}`)}
+                        />
+                      )}
+                      <div className={`mt-1 min-h-[18px] truncate text-xs text-[#888] ${indent}`}>
                         {now.length ? (
                           <span className="text-[#ddd]">{now.map((e) => e.text.replace(/\n/g, ' / ')).join('  ·  ')}</span>
                         ) : (
                           <span className="text-[#555]">{cursorMs === null ? 'Video stopped' : '—'}</span>
                         )}
                       </div>
-                      <div className="ml-[92px]">
+                      <div className={indent}>
                         <StyleToggles
                           track={track}
                           hidden={hidden}

@@ -1,5 +1,6 @@
-import type { MediaAction, MediaStatus } from '../hooks/useObs';
+import type { MediaAction, MediaInput, MediaStatus } from '../hooks/useObs';
 import type { CueShow } from '../types/cue';
+import type { CueSubtitles, SubtitleStyle } from '../types/subtitles';
 import { currentCueIndex, formatCueTime } from './cueSheet';
 
 /**
@@ -22,6 +23,13 @@ export interface CueActivity {
   at: number;
 }
 
+/**
+ * The stored subtitles minus their tracks, small enough to ride along with every state
+ * message. The tracks themselves go out as a chunked transfer (`ROOM_EVENTS.subtitles`)
+ * only when `tracksHash` changes, or when a helper says hello.
+ */
+export type SubtitlesMeta = Omit<CueSubtitles, 'tracks'> & { tracksHash: string };
+
 /** What the host broadcasts: everything a helper's panel renders. */
 export interface RemoteState {
   show: CueShow | null;
@@ -32,6 +40,7 @@ export interface RemoteState {
   programScene: string | null;
   studioMode: boolean;
   autoScene: boolean;
+  subtitles: SubtitlesMeta | null;
   activity: CueActivity | null;
   expiresAt: number;
   /** Host clock when sent; helpers re-base the media cursor against it. */
@@ -43,7 +52,21 @@ export type RemoteCommandBody =
   | { type: 'seek'; ms: number }
   | { type: 'nudge'; offsetMs: number }
   | { type: 'saveShow'; show: CueShow }
-  | { type: 'setAutoScene'; on: boolean };
+  | { type: 'setAutoScene'; on: boolean }
+  /** Answers with the OBS Media Source / VLC Video Source inputs (`MediaInput[]`). */
+  | { type: 'listInputs' }
+  /** Replaces the subtitles with an upload sent first as `ROOM_EVENTS.upload` chunks; null removes them. */
+  | { type: 'saveSubtitles'; uploadId: string | null }
+  /** Changes the settings of the stored subtitles without re-sending their tracks. */
+  | {
+      type: 'updateSubtitles';
+      offsetMs?: number;
+      style?: SubtitleStyle;
+      hiddenStyles?: Record<string, string[]>;
+    };
+
+/** What a command answers with: `MediaInput[]` for listInputs, nothing otherwise. */
+export type RemoteResult = MediaInput[] | undefined;
 
 export type RemoteCommand = RemoteCommandBody & {
   id: string;
@@ -54,6 +77,7 @@ export type RemoteCommand = RemoteCommandBody & {
 export interface RemoteAck {
   id: string;
   error?: string;
+  result?: RemoteResult;
 }
 
 export const ROOM_EVENTS = {
@@ -64,6 +88,10 @@ export const ROOM_EVENTS = {
   hello: 'hello',
   /** The room was revoked or expired. */
   closed: 'closed',
+  /** Host → helpers: a chunk of the subtitle tracks, as a `SubtitlesTransfer`. */
+  subtitles: 'subtitles',
+  /** Helper → host: a chunk of subtitles to store, picked up by a `saveSubtitles` command. */
+  upload: 'upload',
 } as const;
 
 export const ROOM_DURATIONS_HOURS = [6, 12, 24] as const;
@@ -77,6 +105,12 @@ export const COMMAND_TIMEOUT_MS = 10_000;
 /** Largest nudge a helper may send, either way. */
 export const MAX_NUDGE_MS = 60_000;
 export const MAX_REMOTE_CUES = 500;
+export const MAX_REMOTE_SUBTITLE_TRACKS = 20;
+export const MAX_REMOTE_SUBTITLE_EVENTS = 100_000;
+/** Largest subtitle offset a helper may set, either way. */
+export const MAX_SUBTITLE_OFFSET_MS = 10 * 60_000;
+/** How long the host waits for an upload's last chunk after its `saveSubtitles` command. */
+export const UPLOAD_WAIT_MS = 5_000;
 
 export function channelName(roomId: string): string {
   return `cue-room:${roomId}`;
@@ -119,8 +153,8 @@ export function isMediaAction(value: unknown): value is MediaAction {
   return typeof value === 'string' && value in MEDIA_ACTION_LABELS;
 }
 
-/** One line for the activity log, e.g. "Jump to song 4 · Liar". */
-export function describeCommand(cmd: RemoteCommandBody, show: CueShow | null): string {
+/** One line for the activity log, e.g. "Jump to song 4 · Liar". Null for reads, which aren't logged. */
+export function describeCommand(cmd: RemoteCommandBody, show: CueShow | null): string | null {
   switch (cmd.type) {
     case 'mediaAction':
       return MEDIA_ACTION_LABELS[cmd.action];
@@ -136,5 +170,11 @@ export function describeCommand(cmd: RemoteCommandBody, show: CueShow | null): s
       return 'Saved the cue sheet';
     case 'setAutoScene':
       return cmd.on ? 'Turned scene switching on' : 'Turned scene switching off';
+    case 'listInputs':
+      return null;
+    case 'saveSubtitles':
+      return cmd.uploadId ? 'Saved the subtitles' : 'Removed the subtitles';
+    case 'updateSubtitles':
+      return 'Changed the subtitle settings';
   }
 }

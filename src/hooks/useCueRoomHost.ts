@@ -2,11 +2,17 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase, supabaseConfigured } from '../lib/supabaseClient';
 import { toCueShow } from '../lib/cueSheet';
+import { toCueSubtitles, toSubtitleStyle } from '../lib/subtitles';
+import { decodeTransfer, encodeTransfer, hashString, TransferAssembler } from '../lib/cueRemoteTransfer';
 import {
   HEARTBEAT_MS,
   MAX_NUDGE_MS,
   MAX_REMOTE_CUES,
+  MAX_REMOTE_SUBTITLE_EVENTS,
+  MAX_REMOTE_SUBTITLE_TRACKS,
+  MAX_SUBTITLE_OFFSET_MS,
   ROOM_EVENTS,
+  UPLOAD_WAIT_MS,
   channelName,
   describeCommand,
   isMediaAction,
@@ -17,8 +23,11 @@ import {
   type RemoteAck,
   type RemoteCommand,
   type RemoteCommandBody,
+  type RemoteResult,
   type RemoteState,
+  type SubtitlesMeta,
 } from '../lib/cueRemote';
+import type { CueSubtitles } from '../types/subtitles';
 import type { CueSource, UseObsResult } from './useObs';
 
 /** Name shown in the activity line for actions taken on the streamer's own panel. */
@@ -49,6 +58,24 @@ export interface UseCueRoomHostResult {
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : 'OBS rejected the command';
+}
+
+/** Uploads whose last chunk is in, waiting for their `saveSubtitles` command. */
+const MAX_FINISHED_UPLOADS = 4;
+
+/** Checks subtitles a helper sent before they go into OBS. */
+function validateRemoteSubtitles(value: unknown): CueSubtitles {
+  const parsed = toCueSubtitles(value);
+  if (!parsed) throw new Error('No readable subtitles in that upload');
+  if (parsed.tracks.length > MAX_REMOTE_SUBTITLE_TRACKS) throw new Error(`At most ${MAX_REMOTE_SUBTITLE_TRACKS} subtitle tracks`);
+  const events = parsed.tracks.reduce((n, t) => n + t.events.length, 0);
+  if (events > MAX_REMOTE_SUBTITLE_EVENTS) throw new Error('Too many subtitle lines');
+  if (Math.abs(parsed.offsetMs) > MAX_SUBTITLE_OFFSET_MS) throw new Error('Subtitle offset too large');
+  const ids = new Set(parsed.tracks.map((t) => t.id));
+  if (ids.size !== parsed.tracks.length || [...ids].some((id) => !/^[\w-]{1,32}$/.test(id))) {
+    throw new Error('Subtitle track ids must be short and unique');
+  }
+  return parsed;
 }
 
 /**
@@ -90,9 +117,26 @@ export function useCueRoomHost({
     setAutoSceneRef.current = setAutoScene;
   }, [obs, setAutoScene]);
 
+  // Helpers' subtitle uploads: chunks collect here until the saveSubtitles command picks them up.
+  const assemblerRef = useRef(new TransferAssembler());
+  const uploadsRef = useRef(new Map<string, string[]>());
+  const takeUpload = useCallback(async (id: string): Promise<string[]> => {
+    const deadline = Date.now() + UPLOAD_WAIT_MS;
+    for (;;) {
+      const chunks = uploadsRef.current.get(id);
+      if (chunks) {
+        uploadsRef.current.delete(id);
+        return chunks;
+      }
+      if (Date.now() > deadline) throw new Error("The subtitles didn't arrive in full. Try again.");
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }, []);
+
   /** Runs one command against OBS and logs it. `remote` commands are validated first. */
-  const execute = useCallback(async (cmd: RemoteCommandBody, by: string, remote: boolean) => {
+  const execute = useCallback(async (cmd: RemoteCommandBody, by: string, remote: boolean): Promise<RemoteResult> => {
     const o = obsRef.current;
+    let result: RemoteResult;
     switch (cmd.type) {
       case 'mediaAction':
         if (!isMediaAction(cmd.action)) throw new Error('Unknown playback action');
@@ -120,8 +164,14 @@ export function useCueRoomHost({
           const allowed = new Set([...o.scenes, ...(o.show?.cues ?? []).map((c) => c.scene)]);
           const unknown = parsed.cues.find((c) => c.scene !== null && !allowed.has(c.scene));
           if (unknown) throw new Error(`OBS has no scene called "${unknown.scene}"`);
-          // Picking the video source stays with the streamer.
-          show = { ...parsed, sourceName: o.show?.sourceName ?? '' };
+          // The video source must be a Media Source / VLC Video Source in OBS (or left as it is).
+          if (parsed.sourceName && parsed.sourceName !== o.show?.sourceName) {
+            const inputs = await o.listMediaInputs();
+            if (!inputs.some((i) => i.name === parsed.sourceName)) {
+              throw new Error(`OBS has no media source called "${parsed.sourceName}"`);
+            }
+          }
+          show = parsed;
         }
         await o.saveShow(show);
         break;
@@ -129,15 +179,53 @@ export function useCueRoomHost({
       case 'setAutoScene':
         setAutoSceneRef.current(Boolean(cmd.on));
         break;
+      case 'listInputs':
+        result = await o.listMediaInputs();
+        break;
+      case 'saveSubtitles': {
+        if (cmd.uploadId === null) {
+          await o.saveSubtitles(null);
+          break;
+        }
+        if (typeof cmd.uploadId !== 'string') throw new Error('Unknown upload');
+        await o.saveSubtitles(validateRemoteSubtitles(await decodeTransfer(await takeUpload(cmd.uploadId))));
+        break;
+      }
+      case 'updateSubtitles': {
+        const current = o.subtitles;
+        if (!current) throw new Error('There are no subtitles in OBS to change');
+        const next: CueSubtitles = { ...current };
+        if (cmd.offsetMs !== undefined) {
+          if (!Number.isFinite(cmd.offsetMs) || Math.abs(cmd.offsetMs) > MAX_SUBTITLE_OFFSET_MS) {
+            throw new Error('Subtitle offset too large');
+          }
+          next.offsetMs = cmd.offsetMs;
+        }
+        if (cmd.style !== undefined) next.style = toSubtitleStyle(cmd.style);
+        if (cmd.hiddenStyles !== undefined) {
+          if (typeof cmd.hiddenStyles !== 'object' || cmd.hiddenStyles === null) throw new Error('Bad style list');
+          const hidden: Record<string, string[]> = {};
+          for (const track of current.tracks) {
+            const list = (cmd.hiddenStyles as Record<string, unknown>)[track.id];
+            if (Array.isArray(list)) hidden[track.id] = list.filter((s): s is string => typeof s === 'string').slice(0, 200);
+          }
+          next.hiddenStyles = hidden;
+        }
+        await o.saveSubtitles(next);
+        break;
+      }
       default:
         throw new Error('Unknown command');
     }
-    setActivity({ by, text: describeCommand(cmd, obsRef.current.show), at: Date.now() });
-  }, []);
+    const text = describeCommand(cmd, obsRef.current.show);
+    if (text) setActivity({ by, text, at: Date.now() });
+    return result;
+  }, [takeUpload]);
 
   // ── Channel ───────────────────────────────────────────────────────────────
   const roomId = room?.roomId ?? null;
   const sendStateRef = useRef<() => void>(() => {});
+  const sendSubtitlesRef = useRef<() => void>(() => {});
   useEffect(() => {
     if (!supabaseConfigured || !roomId || obs.status !== 'connected') {
       setChannelStatus('off');
@@ -165,18 +253,35 @@ export function useCueRoomHost({
       const wasActing = actingRef.current;
       actingRef.current = hosts[0]?.key === clientId;
       setHelpers(names.sort());
-      if (actingRef.current && !wasActing) sendStateRef.current();
+      if (actingRef.current && !wasActing) {
+        sendStateRef.current();
+        sendSubtitlesRef.current();
+      }
     });
     channel.on('broadcast', { event: ROOM_EVENTS.hello }, () => {
-      if (actingRef.current) sendStateRef.current();
+      if (!actingRef.current) return;
+      sendStateRef.current();
+      sendSubtitlesRef.current();
+    });
+    channel.on('broadcast', { event: ROOM_EVENTS.upload }, ({ payload }) => {
+      if (!actingRef.current) return;
+      const done = assemblerRef.current.add(payload);
+      if (!done) return;
+      const uploads = uploadsRef.current;
+      uploads.set(done.id, done.chunks);
+      while (uploads.size > MAX_FINISHED_UPLOADS) uploads.delete(uploads.keys().next().value as string);
     });
     channel.on('broadcast', { event: ROOM_EVENTS.command }, ({ payload }) => {
       if (!actingRef.current) return;
       const cmd = payload as RemoteCommand;
       if (typeof cmd?.id !== 'string') return;
       const by = typeof cmd.by === 'string' && cmd.by.trim() ? cmd.by.trim().slice(0, 40) : 'Helper';
-      const ack = (error?: string) =>
-        void channel.send({ type: 'broadcast', event: ROOM_EVENTS.ack, payload: { id: cmd.id, error } satisfies RemoteAck });
+      const ack = (error?: string, result?: RemoteResult) =>
+        void channel.send({
+          type: 'broadcast',
+          event: ROOM_EVENTS.ack,
+          payload: { id: cmd.id, error, result } satisfies RemoteAck,
+        });
       // Re-check expiry here too: the timer may not have fired yet in a throttled tab.
       const current = obsRef.current.room;
       if (!current || current.roomId !== roomId || current.expiresAt <= Date.now()) {
@@ -184,7 +289,7 @@ export function useCueRoomHost({
         return;
       }
       execute(cmd, by, true).then(
-        () => ack(),
+        (result) => ack(undefined, result),
         (err: unknown) => ack(errorMessage(err)),
       );
     });
@@ -198,12 +303,51 @@ export function useCueRoomHost({
       }
     });
 
+    const assembler = assemblerRef.current;
+    const uploads = uploadsRef.current;
     return () => {
       actingRef.current = false;
+      assembler.clear();
+      uploads.clear();
       if (channelRef.current === channel) channelRef.current = null;
       void supabase.removeChannel(channel);
     };
   }, [roomId, obs.status, execute]);
+
+  // ── Subtitles for helpers ─────────────────────────────────────────────────
+  // Settings ride along with every state message; the tracks are sent only when they change.
+  const storedSubtitles = obs.subtitles;
+  const tracksHash = useMemo(
+    () => (storedSubtitles ? hashString(JSON.stringify(storedSubtitles.tracks)) : null),
+    [storedSubtitles],
+  );
+  const subtitlesMeta = useMemo<SubtitlesMeta | null>(() => {
+    if (!storedSubtitles || !tracksHash) return null;
+    const { tracks: _tracks, ...rest } = storedSubtitles;
+    return { ...rest, tracksHash };
+  }, [storedSubtitles, tracksHash]);
+
+  // Every save re-reads the subtitles from OBS as new objects, so the tracks are tracked by
+  // hash: only a real change of tracks resends them; settings go with the state.
+  const subtitlesRef = useRef(storedSubtitles);
+  useEffect(() => {
+    subtitlesRef.current = storedSubtitles;
+  }, [storedSubtitles]);
+  useEffect(() => {
+    sendSubtitlesRef.current = () => {
+      const channel = channelRef.current;
+      const tracks = subtitlesRef.current?.tracks;
+      if (!channel || !actingRef.current || !tracks || !tracksHash) return;
+      encodeTransfer(`${tracksHash}.${newClientId()}`, { tracksHash, tracks }).then(
+        (chunks) => {
+          if (channelRef.current !== channel) return;
+          for (const chunk of chunks) void channel.send({ type: 'broadcast', event: ROOM_EVENTS.subtitles, payload: chunk });
+        },
+        (err: unknown) => console.error('[useCueRoomHost] sending subtitles failed:', err),
+      );
+    };
+    sendSubtitlesRef.current();
+  }, [tracksHash]);
 
   // ── State broadcast ───────────────────────────────────────────────────────
   const { show, showLoaded, media, mediaError, scenes, programScene, studioMode } = obs;
@@ -221,6 +365,7 @@ export function useCueRoomHost({
         programScene,
         studioMode,
         autoScene,
+        subtitles: subtitlesMeta,
         activity,
         expiresAt,
         sentAt: Date.now(),
@@ -228,7 +373,7 @@ export function useCueRoomHost({
       void channel.send({ type: 'broadcast', event: ROOM_EVENTS.state, payload });
     };
     sendStateRef.current();
-  }, [show, showLoaded, media, mediaError, scenes, programScene, studioMode, autoScene, activity, expiresAt]);
+  }, [show, showLoaded, media, mediaError, scenes, programScene, studioMode, autoScene, subtitlesMeta, activity, expiresAt]);
 
   useEffect(() => {
     if (channelStatus !== 'live') return;
@@ -264,10 +409,13 @@ export function useCueRoomHost({
       scenes: obs.scenes,
       programScene: obs.programScene,
       studioMode: obs.studioMode,
-      saveShow: (next) => (next ? execute({ type: 'saveShow', show: next }, HOST_NAME, false) : obs.saveShow(null)),
-      mediaAction: (action) => execute({ type: 'mediaAction', action }, HOST_NAME, false),
-      seekMedia: (ms) => execute({ type: 'seek', ms }, HOST_NAME, false),
-      nudgeMedia: (offsetMs) => execute({ type: 'nudge', offsetMs }, HOST_NAME, false),
+      saveShow: async (next) => {
+        if (next) await execute({ type: 'saveShow', show: next }, HOST_NAME, false);
+        else await obs.saveShow(null);
+      },
+      mediaAction: async (action) => void (await execute({ type: 'mediaAction', action }, HOST_NAME, false)),
+      seekMedia: async (ms) => void (await execute({ type: 'seek', ms }, HOST_NAME, false)),
+      nudgeMedia: async (offsetMs) => void (await execute({ type: 'nudge', offsetMs }, HOST_NAME, false)),
       switchScene: async (sceneName) => {
         await obs.switchScene(sceneName);
         setActivity({ by: 'Auto', text: `Scene → ${sceneName}`, at: Date.now() });

@@ -10,9 +10,13 @@ import {
   type CueActivity,
   type RemoteAck,
   type RemoteCommandBody,
+  type RemoteResult,
   type RemoteState,
 } from '../lib/cueRemote';
-import { mediaCursorNow, type CueSource, type MediaStatus, type ObsStatus } from './useObs';
+import { decodeTransfer, encodeTransfer, TransferAssembler } from '../lib/cueRemoteTransfer';
+import { toCueSubtitles } from '../lib/subtitles';
+import type { CueSubtitles, SubtitleTrack } from '../types/subtitles';
+import { mediaCursorNow, type CueSource, type MediaInput, type MediaStatus, type ObsStatus } from './useObs';
 
 export interface UseCueRoomClientResult {
   source: CueSource;
@@ -22,10 +26,20 @@ export interface UseCueRoomClientResult {
   setAutoScene: (on: boolean) => Promise<void>;
   activity: CueActivity | null;
   expiresAt: number | null;
+  /** Lists the OBS media inputs through the streamer's panel, for the video source picker. */
+  listMediaInputs: () => Promise<MediaInput[]>;
+  /** The subtitles stored in OBS, once their tracks have arrived. */
+  subtitles: CueSubtitles | null;
+  /** OBS has subtitles, but their tracks are still on the way. */
+  subtitlesLoading: boolean;
+  saveSubtitles: (subtitles: CueSubtitles | null) => Promise<void>;
 }
 
+/** How long to wait for subtitle tracks before asking the streamer's panel again. */
+const SUBTITLES_RETRY_MS = 8_000;
+
 interface Pending {
-  resolve: () => void;
+  resolve: (result: RemoteResult) => void;
   reject: (err: Error) => void;
   timer: ReturnType<typeof setTimeout>;
 }
@@ -52,6 +66,8 @@ export function useCueRoomClient(roomId: string, name: string): UseCueRoomClient
   const [lastHeard, setLastHeard] = useState(0);
   const channelRef = useRef<RealtimeChannel | null>(null);
   const pendingRef = useRef(new Map<string, Pending>());
+  /** The latest subtitle tracks received, with the hash the streamer's panel gave them. */
+  const [tracks, setTracks] = useState<{ hash: string; tracks: SubtitleTrack[] } | null>(null);
 
   // Re-evaluate the timeouts below even when nothing arrives.
   const [now, setNow] = useState(() => Date.now());
@@ -67,7 +83,20 @@ export function useCueRoomClient(roomId: string, name: string): UseCueRoomClient
       config: { presence: { key: newClientId() }, broadcast: { self: false } },
     });
     channelRef.current = channel;
+    const assembler = new TransferAssembler();
 
+    channel.on('broadcast', { event: ROOM_EVENTS.subtitles }, ({ payload }) => {
+      const done = assembler.add(payload);
+      if (!done) return;
+      decodeTransfer(done.chunks).then(
+        (value) => {
+          const { tracksHash, tracks: raw } = (value ?? {}) as { tracksHash?: unknown; tracks?: unknown };
+          const parsed = toCueSubtitles({ tracks: raw });
+          if (typeof tracksHash === 'string' && parsed) setTracks({ hash: tracksHash, tracks: parsed.tracks });
+        },
+        (err: unknown) => console.error('[useCueRoomClient] reading subtitles failed:', err),
+      );
+    });
     channel.on('broadcast', { event: ROOM_EVENTS.state }, ({ payload }) => {
       const next = payload as RemoteState;
       setLastHeard(Date.now());
@@ -81,7 +110,7 @@ export function useCueRoomClient(roomId: string, name: string): UseCueRoomClient
       pending.delete(ack.id);
       clearTimeout(entry.timer);
       if (ack.error) entry.reject(new Error(ack.error));
-      else entry.resolve();
+      else entry.resolve(ack.result);
     });
     channel.on('broadcast', { event: ROOM_EVENTS.closed }, () => setClosed(true));
     channel.on('presence', { event: 'sync' }, () => {
@@ -105,6 +134,7 @@ export function useCueRoomClient(roomId: string, name: string): UseCueRoomClient
         entry.reject(new Error('Disconnected'));
       }
       pending.clear();
+      assembler.clear();
       if (channelRef.current === channel) channelRef.current = null;
       void supabase.removeChannel(channel);
     };
@@ -140,11 +170,11 @@ export function useCueRoomClient(roomId: string, name: string): UseCueRoomClient
   // ── Commands ──────────────────────────────────────────────────────────────
   const canSend = status === 'connected';
   const send = useCallback(
-    (body: RemoteCommandBody): Promise<void> => {
+    (body: RemoteCommandBody): Promise<RemoteResult> => {
       const channel = channelRef.current;
       if (!channel || !canSend) return Promise.reject(new Error("The streamer's control page isn't reachable"));
       const id = newClientId();
-      return new Promise<void>((resolve, reject) => {
+      return new Promise<RemoteResult>((resolve, reject) => {
         const timer = setTimeout(() => {
           pendingRef.current.delete(id);
           reject(new Error("The streamer's control page didn't answer"));
@@ -171,15 +201,64 @@ export function useCueRoomClient(roomId: string, name: string): UseCueRoomClient
         if (!show) throw new Error('Only the streamer can remove the show');
         await send({ type: 'saveShow', show });
       },
-      mediaAction: (action) => send({ type: 'mediaAction', action }),
-      seekMedia: (ms) => send({ type: 'seek', ms }),
-      nudgeMedia: (offsetMs) => send({ type: 'nudge', offsetMs }),
+      mediaAction: async (action) => void (await send({ type: 'mediaAction', action })),
+      seekMedia: async (ms) => void (await send({ type: 'seek', ms })),
+      nudgeMedia: async (offsetMs) => void (await send({ type: 'nudge', offsetMs })),
       switchScene: () => Promise.reject(new Error('Scenes switch from the streamer’s panel')),
     }),
     [status, error, state, media, send],
   );
 
-  const setAutoScene = useCallback((on: boolean) => send({ type: 'setAutoScene', on }), [send]);
+  const setAutoScene = useCallback(async (on: boolean) => void (await send({ type: 'setAutoScene', on })), [send]);
+  const listMediaInputs = useCallback(async () => (await send({ type: 'listInputs' })) ?? [], [send]);
+
+  // ── Subtitles ─────────────────────────────────────────────────────────────
+  const meta = state?.subtitles ?? null;
+  // State arrives as a new object every few seconds; keep `subtitles` stable while it's the same.
+  const metaKey = meta ? JSON.stringify(meta) : null;
+  const tracksReady = meta !== null && tracks !== null && tracks.hash === meta.tracksHash;
+  const subtitles = useMemo<CueSubtitles | null>(() => {
+    if (!metaKey || !tracks) return null;
+    const { tracksHash, ...rest } = JSON.parse(metaKey) as NonNullable<RemoteState['subtitles']>;
+    return tracksHash === tracks.hash ? { ...rest, tracks: tracks.tracks } : null;
+  }, [metaKey, tracks]);
+  const subtitlesLoading = meta !== null && !tracksReady;
+
+  // Tracks missed (joined mid-transfer, a dropped message): ask the streamer's panel again.
+  useEffect(() => {
+    if (!subtitlesLoading || status !== 'connected') return;
+    const id = setInterval(() => {
+      void channelRef.current?.send({ type: 'broadcast', event: ROOM_EVENTS.hello, payload: {} });
+    }, SUBTITLES_RETRY_MS);
+    return () => clearInterval(id);
+  }, [subtitlesLoading, status]);
+
+  const saveSubtitles = useCallback(
+    async (next: CueSubtitles | null) => {
+      if (!next) {
+        await send({ type: 'saveSubtitles', uploadId: null });
+        return;
+      }
+      // Same tracks as in OBS (offset, style or hidden styles changed): send just the settings.
+      if (subtitles && next.tracks === subtitles.tracks && next.fileName === subtitles.fileName) {
+        await send({
+          type: 'updateSubtitles',
+          offsetMs: next.offsetMs,
+          hiddenStyles: next.hiddenStyles,
+          ...(next.style ? { style: next.style } : {}),
+        });
+        return;
+      }
+      const channel = channelRef.current;
+      if (!channel || !canSend) throw new Error("The streamer's control page isn't reachable");
+      const uploadId = newClientId();
+      for (const chunk of await encodeTransfer(uploadId, next)) {
+        await channel.send({ type: 'broadcast', event: ROOM_EVENTS.upload, payload: chunk });
+      }
+      await send({ type: 'saveSubtitles', uploadId });
+    },
+    [send, subtitles, canSend],
+  );
 
   return {
     source,
@@ -188,5 +267,9 @@ export function useCueRoomClient(roomId: string, name: string): UseCueRoomClient
     setAutoScene,
     activity: state?.activity ?? null,
     expiresAt,
+    listMediaInputs,
+    subtitles,
+    subtitlesLoading,
+    saveSubtitles,
   };
 }

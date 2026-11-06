@@ -856,7 +856,7 @@ interface CueControlPanelProps {
   readonly source: CueSource;
   /** Top of the first section: the OBS connection form, or a helper's remote status. */
   readonly connection: ReactNode;
-  /** The streamer's panel only: lists OBS media inputs for the source picker. */
+  /** Lists OBS media inputs for the source picker (a helper's go through the streamer's panel). */
   readonly listMediaInputs?: () => Promise<MediaInput[]>;
   readonly autoScene: boolean;
   readonly onAutoSceneChange: (on: boolean) => void | Promise<void>;
@@ -914,7 +914,7 @@ function CueControlPanel({
     [saveShow],
   );
 
-  // ── Video source picker (streamer only) ──
+  // ── Video source picker ──
   const [inputs, setInputs] = useState<MediaInput[]>([]);
   const refreshInputs = useCallback(async () => {
     if (!listMediaInputs) return;
@@ -2073,6 +2073,7 @@ function RemoteCueSession({
 }) {
   const client = useCueRoomClient(roomId, name);
   const { source, hostOnline, expiresAt } = client;
+  const connected = source.status === 'connected';
   return (
     <CueControlPanel
       mode="helper"
@@ -2100,10 +2101,31 @@ function RemoteCueSession({
           )}
         </>
       }
+      listMediaInputs={client.listMediaInputs}
       autoScene={client.autoScene}
       onAutoSceneChange={client.setAutoScene}
       activity={client.activity}
-    />
+    >
+      {client.subtitlesLoading ? (
+        <section className={PANEL}>
+          <SectionLabel>Subtitles</SectionLabel>
+          <p className="m-0 flex items-center gap-2 text-[13px] text-[#888]">
+            <LoaderCircle size={14} className="animate-spin" />
+            Loading the subtitles from the streamer&apos;s OBS…
+          </p>
+        </section>
+      ) : (
+        connected && (
+          <CueSubtitlesSection
+            connected={connected}
+            sourceName={source.show?.sourceName ?? ''}
+            media={source.media}
+            subtitles={client.subtitles}
+            saveSubtitles={client.saveSubtitles}
+          />
+        )
+      )}
+    </CueControlPanel>
   );
 }
 
