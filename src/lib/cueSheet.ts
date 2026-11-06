@@ -1,4 +1,4 @@
-import type { Cue, CueShow } from '../types/cue';
+import type { Cue, CuePlayer, CueShow } from '../types/cue';
 import type { SetlistSong } from '../types/upnext';
 import { songKey } from './rediscoverIO';
 
@@ -13,7 +13,66 @@ export interface ParsedCueSheet {
   /** Show title from a standard cue sheet's top-level TITLE, or '' for the simple format. */
   name: string;
   cues: Cue[];
+  /** Lineup from `REM PLAYER` lines; empty when the file has none. */
+  players: CuePlayer[];
   errors: CueParseError[];
+}
+
+/** Roles offered in the lineup editor; any other role can be typed in. */
+export const ROLE_PRESETS = ['Lead guitar', 'Rhythm guitar', 'Lead vocal', 'Backing vocal', 'Guitar', 'Bass', 'Keys', 'Drums', 'Percussion', 'Off'];
+
+/** The role that means "sits this one out"; shown dimmed. */
+export const OFF_ROLE = 'Off';
+
+const MAX_PLAYERS = 30;
+const MAX_PLAYER_NAME = 40;
+const MAX_ROLE = 60;
+
+/** Role suggestions: the presets first, then every other role already in `roleSets`. */
+export function collectRoleOptions(roleSets: Iterable<Record<string, string>>): string[] {
+  const options = [...ROLE_PRESETS];
+  const known = new Set(options.map((r) => r.toLowerCase()));
+  for (const roles of roleSets) {
+    for (const role of Object.values(roles)) {
+      const trimmed = role.trim();
+      if (trimmed && !known.has(trimmed.toLowerCase())) {
+        known.add(trimmed.toLowerCase());
+        options.push(trimmed);
+      }
+    }
+  }
+  return options;
+}
+
+/** Next free player id (`p1`, `p2`, …). */
+export function nextPlayerId(players: ReadonlyArray<CuePlayer>): string {
+  const used = new Set(players.map((p) => p.id));
+  let n = players.length + 1;
+  while (used.has(`p${n}`)) n++;
+  return `p${n}`;
+}
+
+/** Why the lineup can't be saved (a missing or repeated name), or null when it's fine. */
+export function lineupProblem(players: ReadonlyArray<CuePlayer>): string | null {
+  const seen = new Set<string>();
+  for (const [i, p] of players.entries()) {
+    const name = p.name.trim();
+    if (!name) return `Name player ${i + 1} in the lineup`;
+    const key = name.toLowerCase();
+    if (seen.has(key)) return `Two players in the lineup are called "${name}"`;
+    seen.add(key);
+  }
+  return null;
+}
+
+/** Trimmed roles for players still in the lineup; empty roles dropped. */
+export function cleanRoles(roles: Record<string, string>, players: ReadonlyArray<CuePlayer>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const p of players) {
+    const role = roles[p.id]?.trim();
+    if (role) out[p.id] = role;
+  }
+  return out;
 }
 
 /** CUE sheet INDEX times are mm:ss:ff with 75 frames per second. */
@@ -31,6 +90,12 @@ const SCENE_REM = /^REM\s+SCENE\s+(.+)$/i;
 /** `REM BLANK` inside a TRACK marks it as a gap with no song (see `Cue.blank`). */
 const BLANK_REM = /^REM\s+BLANK\b/i;
 
+/** `REM PLAYER "Name"` before the first TRACK adds a lineup column, in order. */
+const PLAYER_REM = /^REM\s+PLAYER\s+(.+)$/i;
+
+/** `REM ROLE "Player" "Role"` inside a TRACK sets that player's role for the song. */
+const ROLE_REM = /^REM\s+ROLE\s+"([^"]*)"\s+(.+)$/i;
+
 function unquote(value: string): string {
   const trimmed = value.trim();
   return trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')
@@ -46,6 +111,7 @@ interface DraftCue {
   artUrl?: string | null;
   scene?: string | null;
   blank?: boolean;
+  roles?: Record<string, string>;
 }
 
 /** Sorts by start time, drops (and reports) cues that share a start time, and numbers from 1. */
@@ -74,6 +140,7 @@ function finalize(drafts: DraftCue[], album: string, errors: CueParseError[], li
     artUrl: d.blank ? null : (d.artUrl ?? null),
     scene: d.scene ?? null,
     blank: d.blank ?? false,
+    roles: d.roles ?? {},
   }));
 }
 
@@ -82,6 +149,19 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
   const drafts: DraftCue[] = [];
   let showTitle = '';
   let showPerformer = '';
+  const players: CuePlayer[] = [];
+  const playerByName = new Map<string, CuePlayer>();
+  function playerNamed(raw: string): CuePlayer | null {
+    const name = raw.trim().slice(0, MAX_PLAYER_NAME);
+    if (!name) return null;
+    const known = playerByName.get(name.toLowerCase());
+    if (known) return known;
+    if (players.length >= MAX_PLAYERS) return null;
+    const player = { id: nextPlayerId(players), name };
+    players.push(player);
+    playerByName.set(name.toLowerCase(), player);
+    return player;
+  }
   // The TRACK being read: its own line plus whatever fields have appeared so far.
   let track: {
     line: number;
@@ -91,6 +171,7 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
     artUrl: string | null;
     scene: string | null;
     blank: boolean;
+    roles: Record<string, string>;
     index00: number | null;
     index01: number | null;
   } | null = null;
@@ -109,6 +190,7 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
         artUrl: track.artUrl,
         scene: track.scene,
         blank: track.blank,
+        roles: track.roles,
       });
     }
     track = null;
@@ -132,12 +214,24 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
       track.blank = true;
       return;
     }
+    const playerMatch = PLAYER_REM.exec(line);
+    if (playerMatch && !track) {
+      playerNamed(unquote(playerMatch[1]));
+      return;
+    }
+    const roleMatch = ROLE_REM.exec(line);
+    if (roleMatch && track) {
+      const player = playerNamed(roleMatch[1]);
+      const role = unquote(roleMatch[2]).trim().slice(0, MAX_ROLE);
+      if (player && role) track.roles[player.id] = role;
+      return;
+    }
     if (!line || IGNORED_CUE_COMMANDS.test(line)) return;
 
     const trackMatch = /^TRACK\s+(\d+)(\s+\S+)?$/i.exec(line);
     if (trackMatch) {
       closeTrack();
-      track = { line: lineNo, number: trackMatch[1], title: '', performer: '', artUrl: null, scene: null, blank: false, index00: null, index01: null };
+      track = { line: lineNo, number: trackMatch[1], title: '', performer: '', artUrl: null, scene: null, blank: false, roles: {}, index00: null, index01: null };
       return;
     }
 
@@ -177,7 +271,7 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
   });
   closeTrack();
 
-  return { name: showTitle, cues: finalize(drafts, showTitle, errors, lines), errors };
+  return { name: showTitle, cues: finalize(drafts, showTitle, errors, lines), players, errors };
 }
 
 /** `[h:]mm:ss[.fff]` → ms, or null when it isn't a valid time. */
@@ -234,7 +328,7 @@ function parseSimpleLines(lines: string[]): ParsedCueSheet {
     drafts.push({ line: lineNo, startMs, ...parseCueLabel(match[2] ?? '') });
   });
 
-  return { name: '', cues: finalize(drafts, '', errors, lines), errors };
+  return { name: '', cues: finalize(drafts, '', errors, lines), players: [], errors };
 }
 
 /**
@@ -252,13 +346,19 @@ function cueField(value: string): string {
   return `"${value.replace(/\s+/g, ' ').trim()}"`;
 }
 
+/** Like `cueField`, for a field followed by another on the same line: no `"` inside. */
+function cueNameField(value: string): string {
+  return cueField(value.replaceAll('"', "'"));
+}
+
 /**
  * Writes cues as a standard cue sheet that `parseCueSheet` reads back unchanged,
- * artwork, scenes and blanks included (as `REM ARTWORK` / `REM SCENE` / `REM BLANK`). Times are rounded to
- * CUE frames (1/75 s).
+ * artwork, scenes, blanks and the lineup included (as `REM ARTWORK` / `REM SCENE` / `REM BLANK` /
+ * `REM PLAYER` / `REM ROLE`). Times are rounded to CUE frames (1/75 s).
  */
-export function formatCueSheet(name: string, cues: Cue[]): string {
+export function formatCueSheet(name: string, cues: Cue[], players: ReadonlyArray<CuePlayer> = []): string {
   const lines = ['REM Cue sheet exported from the Now Playing widget (cue mode)'];
+  for (const p of players) lines.push(`REM PLAYER ${cueNameField(p.name)}`);
   if (name.trim()) lines.push(`TITLE ${cueField(name)}`);
   cues.forEach((cue, i) => {
     const frames = Math.round((cue.startMs * CUE_FRAMES_PER_SECOND) / 1000);
@@ -271,9 +371,36 @@ export function formatCueSheet(name: string, cues: Cue[]): string {
     if (cue.artist && !cue.blank) lines.push(`    PERFORMER ${cueField(cue.artist)}`);
     if (cue.artUrl && !cue.blank) lines.push(`    REM ARTWORK ${cueField(cue.artUrl)}`);
     if (cue.scene) lines.push(`    REM SCENE ${cueField(cue.scene)}`);
+    for (const p of players) {
+      const role = cue.roles[p.id];
+      if (role) lines.push(`    REM ROLE ${cueNameField(p.name)} ${cueField(role)}`);
+    }
     lines.push(`    INDEX 01 ${time}`);
   });
   return `${lines.join('\n')}\n`;
+}
+
+/** One CSV field, quoted when it holds a comma, quote or line break. */
+function csvField(value: string): string {
+  return /[",\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
+}
+
+/**
+ * The lineup as a CSV table: one row per cue (blanks included, labelled as such) with
+ * its song number, start time, artist and title, then a column per player holding their
+ * role. Starts with a BOM and uses CRLF so Excel opens non-ASCII titles correctly.
+ */
+export function formatLineupCsv(cues: Cue[], players: ReadonlyArray<CuePlayer>): string {
+  const numbers = songNumbers(cues);
+  const header = ['#', 'Time', 'Artist', 'Title', ...players.map((p) => p.name)];
+  const rows = cues.map((cue, i) => [
+    numbers[i] === null ? '' : String(numbers[i]),
+    formatCueTime(cue.startMs),
+    cue.blank ? '' : cue.artist,
+    cue.blank ? `(blank)${cue.title ? ` ${cue.title}` : ''}` : cue.title,
+    ...players.map((p) => cue.roles[p.id] ?? ''),
+  ]);
+  return `\uFEFF${[header, ...rows].map((row) => row.map(csvField).join(',')).join('\r\n')}\r\n`;
 }
 
 /**
@@ -320,6 +447,17 @@ export function mergeArtwork(next: Cue[], prev: Cue[]): Cue[] {
 export function withPreviousScenes(rows: CueDraftRow[], prev: Cue[]): CueDraftRow[] {
   const sceneFor = previousValue(prev, (c) => c.scene);
   return rows.map((row, i) => (row.scene ? row : { ...row, scene: sceneFor(row.title, row.artist, i + 1, row.blank) }));
+}
+
+/**
+ * Pre-fills lineup roles on freshly imported editor rows from the previous show (whose
+ * players the draft keeps), matching songs like `withPreviousScenes`.
+ */
+export function withPreviousRoles(rows: CueDraftRow[], prev: Cue[]): CueDraftRow[] {
+  const rolesFor = previousValue(prev, (c) => (Object.keys(c.roles).length > 0 ? c.roles : null));
+  return rows.map((row, i) =>
+    Object.keys(row.roles).length > 0 ? row : { ...row, roles: rolesFor(row.title, row.artist, i + 1, row.blank) ?? {} },
+  );
 }
 
 /** Lets the existing Up Next card and QueueStrip render cues unchanged. */
@@ -375,6 +513,8 @@ export interface CueDraftRow {
   scene: string | null;
   /** A gap with no song; `title` is its optional label. */
   blank: boolean;
+  /** Player id → role as typed. */
+  roles: Record<string, string>;
 }
 
 let nextDraftRowId = 0;
@@ -388,6 +528,7 @@ export function newDraftRow(fields: Partial<Omit<CueDraftRow, 'id'>> = {}): CueD
     artUrl: null,
     scene: null,
     blank: false,
+    roles: {},
     ...fields,
     id: `row-${++nextDraftRowId}`,
   };
@@ -403,15 +544,20 @@ export function cuesToDraftRows(cues: Cue[]): CueDraftRow[] {
       artUrl: cue.artUrl,
       scene: cue.scene,
       blank: cue.blank,
+      roles: cue.roles,
     }),
   );
 }
 
 /**
  * Turns editor rows into cues sorted by start time and numbered from 1. Rows that
- * can't be saved are listed in `problems` (row id → reason).
+ * can't be saved are listed in `problems` (row id → reason). Roles are kept for
+ * `players` only.
  */
-export function draftRowsToCues(rows: CueDraftRow[]): { cues: Cue[]; problems: Map<string, string> } {
+export function draftRowsToCues(
+  rows: CueDraftRow[],
+  players: ReadonlyArray<CuePlayer> = [],
+): { cues: Cue[]; problems: Map<string, string> } {
   const problems = new Map<string, string>();
   const firstAt = new Map<number, number>();
   const timed: { row: CueDraftRow; startMs: number }[] = [];
@@ -441,6 +587,7 @@ export function draftRowsToCues(rows: CueDraftRow[]): { cues: Cue[]; problems: M
       artUrl: row.blank ? null : row.artUrl,
       scene: row.scene,
       blank: row.blank,
+      roles: cleanRoles(row.roles, players),
     }));
   return { cues, problems };
 }
@@ -470,12 +617,29 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function toRoles(value: unknown, players: CuePlayer[]): Record<string, string> {
+  if (!isRecord(value)) return {};
+  const strings: Record<string, string> = {};
+  for (const p of players) {
+    const role = value[p.id];
+    if (typeof role === 'string') strings[p.id] = role.slice(0, MAX_ROLE);
+  }
+  return cleanRoles(strings, players);
+}
+
 /**
  * Validates a show read back from OBS persistent data. Anything malformed becomes
  * null rather than crashing an overlay mid-stream.
  */
 export function toCueShow(value: unknown): CueShow | null {
   if (!isRecord(value) || !Array.isArray(value.cues)) return null;
+  const players: CuePlayer[] = [];
+  for (const raw of Array.isArray(value.players) ? value.players : []) {
+    if (players.length >= MAX_PLAYERS) break;
+    if (!isRecord(raw) || typeof raw.id !== 'string' || !raw.id || typeof raw.name !== 'string') continue;
+    if (players.some((p) => p.id === raw.id)) continue;
+    players.push({ id: raw.id, name: raw.name.slice(0, MAX_PLAYER_NAME) });
+  }
   const cues: Cue[] = [];
   for (const raw of value.cues) {
     const blank = isRecord(raw) && raw.blank === true;
@@ -489,12 +653,14 @@ export function toCueShow(value: unknown): CueShow | null {
       artUrl: typeof raw.artUrl === 'string' && raw.artUrl ? raw.artUrl : null,
       scene: typeof raw.scene === 'string' && raw.scene ? raw.scene : null,
       blank,
+      roles: toRoles(raw.roles, players),
     });
   }
   return {
     name: typeof value.name === 'string' ? value.name : '',
     sourceName: typeof value.sourceName === 'string' ? value.sourceName : '',
     cues,
+    players,
   };
 }
 

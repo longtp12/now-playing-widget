@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import {
   Check,
   Download,
   EyeOff,
   FastForward,
+  FileSpreadsheet,
   FileText,
   GripVertical,
   Film,
@@ -19,12 +20,15 @@ import {
   RefreshCw,
   Rewind,
   RotateCcw,
+  Rows3,
   SkipBack,
   SkipForward,
   Square,
   Timer,
   Trash2,
   UserPen,
+  UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -37,13 +41,18 @@ import {
   formatCueSheet,
   formatCueTime,
   formatCueTimeExact,
+  formatLineupCsv,
+  lineupProblem,
   mergeArtwork,
+  cleanRoles,
+  collectRoleOptions,
   moveCueRow,
   newDraftRow,
   parseCueSheet,
   parseCueLabel,
   parseCueTime,
   songNumbers,
+  withPreviousRoles,
   withPreviousScenes,
   type CueDraftRow,
   type CueParseError,
@@ -66,7 +75,7 @@ import {
 } from '../hooks/useObs';
 import { useCueRoomHost, type UseCueRoomHostResult } from '../hooks/useCueRoomHost';
 import { useCueRoomClient } from '../hooks/useCueRoomClient';
-import type { Cue, CueShow } from '../types/cue';
+import type { Cue, CuePlayer, CueShow } from '../types/cue';
 import {
   DndContext,
   KeyboardSensor,
@@ -79,6 +88,7 @@ import {
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { CueSubtitlesSection } from '../components/CueSubtitlesSection';
+import { CueLineupEditor, RoleDatalist, RoleInput } from '../components/CueLineupEditor';
 import {
   ARMED_BUTTON,
   CopyField,
@@ -184,6 +194,7 @@ const JUMP_TOLERANCE_MS = 300;
 const NUDGE_MS = 10_000;
 /** Stable stand-in while no show is loaded, so effects keyed on the cues don't re-run every render. */
 const NO_CUES: Cue[] = [];
+const NO_PLAYERS: CuePlayer[] = [];
 
 function loadFlag(key: string, fallback: boolean): boolean {
   try {
@@ -428,6 +439,8 @@ interface CueDraft {
   /** Show name saved with the cues. */
   name: string;
   rows: CueDraftRow[];
+  /** Lineup columns; each row's `roles` points at these ids. */
+  players: CuePlayer[];
   /** Lines the cue sheet parser couldn't read. */
   skipped: CueParseError[];
   /** Length of the imported video, when known. */
@@ -684,6 +697,121 @@ function CueSheetEditor({
   );
 }
 
+// ── Lineup ────────────────────────────────────────────────────────────────────
+
+/** What the cue sheet editor and the song list show: cue details, or each player's role. */
+type ViewMode = 'cue' | 'lineup';
+
+const VIEW_MODE_STORAGE_KEY = 'cueControl.viewMode';
+
+function loadViewMode(): ViewMode {
+  try {
+    return localStorage.getItem(VIEW_MODE_STORAGE_KEY) === 'lineup' ? 'lineup' : 'cue';
+  } catch {
+    return 'cue';
+  }
+}
+
+function storeViewMode(mode: ViewMode) {
+  try {
+    localStorage.setItem(VIEW_MODE_STORAGE_KEY, mode);
+  } catch {
+    // Storage blocked: the mode just isn't remembered.
+  }
+}
+
+const VIEW_MODES: { mode: ViewMode; label: string; Icon: typeof Rows3 }[] = [
+  { mode: 'cue', label: 'Cue', Icon: Rows3 },
+  { mode: 'lineup', label: 'Lineup', Icon: Users },
+];
+
+const MODE_BUTTON_BASE =
+  'flex cursor-pointer items-center gap-1.5 rounded border-none px-3 py-[5px] text-[13px] font-semibold';
+const MODE_BUTTON_ACTIVE = `${MODE_BUTTON_BASE} bg-white/10 text-white`;
+const MODE_BUTTON_IDLE = `${MODE_BUTTON_BASE} bg-transparent text-[#888] hover:text-white`;
+
+function ModeSwitch({
+  mode,
+  playerCount,
+  onChange,
+}: {
+  readonly mode: ViewMode;
+  readonly playerCount: number;
+  readonly onChange: (mode: ViewMode) => void;
+}) {
+  return (
+    <div role="radiogroup" aria-label="View" className="inline-flex rounded-md border border-[#2a2a2a] p-0.5">
+      {VIEW_MODES.map(({ mode: m, label, Icon }) => (
+        <button
+          key={m}
+          type="button"
+          role="radio"
+          aria-checked={mode === m}
+          onClick={() => onChange(m)}
+          title={m === 'cue' ? 'Times, artwork and scenes' : "Each player's role per song"}
+          className={mode === m ? MODE_BUTTON_ACTIVE : MODE_BUTTON_IDLE}
+        >
+          <Icon size={14} />
+          {label}
+          {m === 'lineup' && playerCount > 0 && <span className="text-[11px] text-[#888]">{playerCount}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** A player's role in a live cue; saves when the field loses focus, like the artwork URL. */
+function LiveRoleInput({
+  role,
+  list,
+  label,
+  disabled,
+  onSave,
+}: {
+  readonly role: string;
+  readonly list: string;
+  readonly label: string;
+  readonly disabled: boolean;
+  readonly onSave: (role: string) => void;
+}) {
+  const [draft, setDraft] = useState(role);
+  // Follow saves made elsewhere (another panel, a helper) when not mid-edit.
+  const [lastSaved, setLastSaved] = useState(role);
+  if (role !== lastSaved) {
+    setLastSaved(role);
+    setDraft(role);
+  }
+  return (
+    <RoleInput
+      value={draft}
+      list={list}
+      disabled={disabled}
+      aria-label={label}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => {
+        if (draft.trim() !== role) onSave(draft.trim());
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur();
+      }}
+    />
+  );
+}
+
+const LIVE_ROLES_LIST_ID = 'cue-live-roles';
+
+// Cue mode wraps the artwork and scene under the song on narrow screens. Lineup mode keeps
+// one line and scrolls sideways, so the role columns line up under the player names.
+const SONG_LIST: Record<ViewMode, string> = {
+  cue: 'm-0 flex list-none flex-col gap-1.5 p-0',
+  lineup: 'm-0 flex w-max min-w-full list-none flex-col gap-1.5 p-0',
+};
+const SONG_ROW_LAYOUT: Record<ViewMode, string> = {
+  cue: 'flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border px-2.5 py-2',
+  lineup: 'flex items-center gap-x-3 rounded-md border px-2.5 py-2',
+};
+const ROLE_COLUMN = 'w-[130px] shrink-0';
+
 // ── Control panel ─────────────────────────────────────────────────────────────
 
 const VIDEO_TIP =
@@ -693,12 +821,25 @@ function stripExtension(fileName: string): string {
   return fileName.replace(/\.[^.]+$/, '');
 }
 
-/** Saves the cues as a `.cue` file, artwork URLs included, via a temporary download link. */
-function downloadCueSheet(name: string, cues: Cue[]) {
-  const url = URL.createObjectURL(new Blob([formatCueSheet(name, cues)], { type: 'text/plain' }));
+/** Saves the cues as a `.cue` file, artwork URLs and lineup included, via a temporary download link. */
+function downloadCueSheet(name: string, cues: Cue[], players: CuePlayer[]) {
+  downloadText(`${safeFileName(name, 'cue-sheet')}.cue`, formatCueSheet(name, cues, players), 'text/plain');
+}
+
+/** Saves the lineup (each player's role per cue) as a `.csv` file for a spreadsheet. */
+function downloadLineupCsv(name: string, cues: Cue[], players: CuePlayer[]) {
+  downloadText(`${safeFileName(name, 'cue-sheet')} lineup.csv`, formatLineupCsv(cues, players), 'text/csv');
+}
+
+function safeFileName(name: string, fallback: string): string {
+  return name.trim().replace(/[\\/:*?"<>|]+/g, '-') || fallback;
+}
+
+function downloadText(fileName: string, text: string, type: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: `${type};charset=utf-8` }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = `${name.trim().replace(/[\\/:*?"<>|]+/g, '-') || 'cue-sheet'}.cue`;
+  link.download = fileName;
   link.click();
   URL.revokeObjectURL(url);
 }
@@ -791,16 +932,32 @@ function CueControlPanel({
   const sourceMissing = sourceName !== '' && inputs.length > 0 && !inputs.some((i) => i.name === sourceName);
 
   function chooseSource(name: string) {
-    void save({ name: show?.name ?? '', cues: show?.cues ?? [], sourceName: name });
+    void save({ name: show?.name ?? '', cues: show?.cues ?? [], players: show?.players ?? [], sourceName: name });
   }
 
   // ── Cue sheet import + editing ──
   const cueFileRef = useRef<HTMLInputElement>(null);
   const videoFileRef = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<CueDraft | null>(null);
+  const [viewMode, setViewModeState] = useState<ViewMode>(loadViewMode);
+  function setViewMode(mode: ViewMode) {
+    setViewModeState(mode);
+    storeViewMode(mode);
+  }
   const [dragging, setDragging] = useState(false);
   const [readingFile, setReadingFile] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+
+  /**
+   * Lineup for freshly imported rows: the file's own players when it lists any, otherwise
+   * the current show's, with their roles carried over song by song.
+   */
+  function withLineup(rows: CueDraftRow[], filePlayers: CuePlayer[] = []): { rows: CueDraftRow[]; players: CuePlayer[] } {
+    const prev = show?.cues ?? [];
+    const scened = withPreviousScenes(rows, prev);
+    if (filePlayers.length > 0) return { rows: scened, players: filePlayers };
+    return { rows: withPreviousRoles(scened, prev), players: show?.players ?? [] };
+  }
 
   async function readFile(file: File) {
     setImportError(null);
@@ -810,7 +967,7 @@ function CueControlPanel({
         origin: 'file',
         label: file.name,
         name: parsed.name || stripExtension(file.name),
-        rows: withPreviousScenes(cuesToDraftRows(parsed.cues), show?.cues ?? []),
+        ...withLineup(cuesToDraftRows(parsed.cues), parsed.players),
         skipped: parsed.errors,
         videoDurationMs: null,
       });
@@ -827,10 +984,7 @@ function CueControlPanel({
         origin: 'video',
         label: file.name,
         name: stripExtension(file.name),
-        rows: withPreviousScenes(
-          chapters.map((c) => newDraftRow({ time: formatCueTimeExact(c.startMs), ...parseCueLabel(c.title) })),
-          show?.cues ?? [],
-        ),
+        ...withLineup(chapters.map((c) => newDraftRow({ time: formatCueTimeExact(c.startMs), ...parseCueLabel(c.title) }))),
         skipped: [],
         videoDurationMs: durationMs,
       });
@@ -850,23 +1004,33 @@ function CueControlPanel({
       label: 'Current cue sheet',
       name: show.name,
       rows: cuesToDraftRows(show.cues),
+      players: show.players,
       skipped: [],
       videoDurationMs: null,
     });
   }
 
-  const draftResult = draft ? draftRowsToCues(draft.rows) : null;
+  const draftResult = draft ? draftRowsToCues(draft.rows, draft.players) : null;
+  const draftLineupProblem = draft ? lineupProblem(draft.players) : null;
+  const draftSavable =
+    draftResult !== null && draftResult.problems.size === 0 && draftResult.cues.length > 0 && !draftLineupProblem;
+  const draftPlayers = draft?.players.map((p) => ({ ...p, name: p.name.trim() })) ?? [];
 
   function saveDraft() {
     if (!draft || !draftResult) return;
-    void save({ name: draft.name, sourceName, cues: mergeArtwork(draftResult.cues, show?.cues ?? []) }).then((ok) => {
+    void save({
+      name: draft.name,
+      sourceName,
+      cues: mergeArtwork(draftResult.cues, show?.cues ?? []),
+      players: draftPlayers,
+    }).then((ok) => {
       if (ok) setDraft(null);
     });
   }
 
   function clearShow() {
     if (!show || !window.confirm('Remove the cue sheet from OBS? The overlays go blank right away.')) return;
-    void save({ name: '', sourceName, cues: [] });
+    void save({ name: '', sourceName, cues: [], players: [] });
   }
 
   function saveArtwork(trackNumber: number, artUrl: string | null) {
@@ -881,6 +1045,19 @@ function CueControlPanel({
       .join(' and ');
     if (!window.confirm(`Set ${what} on all ${show.cues.filter((c) => !c.blank).length} songs? The overlays update right away.`)) return false;
     return save({ ...show, cues: applyBulk(show.cues, fields) });
+  }
+
+  const players = show?.players ?? NO_PLAYERS;
+  const liveRoleOptions = useMemo(() => collectRoleOptions((show?.cues ?? NO_CUES).map((c) => c.roles)), [show]);
+
+  function saveRole(trackNumber: number, playerId: string, role: string) {
+    if (!show) return;
+    void save({
+      ...show,
+      cues: show.cues.map((c) =>
+        c.trackNumber === trackNumber ? { ...c, roles: cleanRoles({ ...c.roles, [playerId]: role }, show.players) } : c,
+      ),
+    });
   }
 
   function saveScene(trackNumber: number, scene: string | null) {
@@ -1308,7 +1485,10 @@ function CueControlPanel({
                   ))}
                 </ul>
               )}
-              {draftSongCount > 1 && (
+              <div className="mb-3">
+                <ModeSwitch mode={viewMode} playerCount={draft.players.length} onChange={setViewMode} />
+              </div>
+              {draftSongCount > 1 && viewMode === 'cue' && (
                 <ApplyToAllBar
                   count={draftSongCount}
                   disabled={false}
@@ -1319,14 +1499,23 @@ function CueControlPanel({
                   }}
                 />
               )}
-              <CueSheetEditor
-                rows={draft.rows}
-                durationMs={draft.videoDurationMs ?? media?.durationMs ?? null}
-                scenes={scenes}
-                scenesKnown={connected}
-                getVideoMs={media && media.state !== 'stopped' ? () => mediaCursorNow(mediaRef.current ?? media) : null}
-                onChange={(rows) => setDraft({ ...draft, rows })}
-              />
+              {viewMode === 'cue' ? (
+                <CueSheetEditor
+                  rows={draft.rows}
+                  durationMs={draft.videoDurationMs ?? media?.durationMs ?? null}
+                  scenes={scenes}
+                  scenesKnown={connected}
+                  getVideoMs={media && media.state !== 'stopped' ? () => mediaCursorNow(mediaRef.current ?? media) : null}
+                  onChange={(rows) => setDraft({ ...draft, rows })}
+                />
+              ) : (
+                <CueLineupEditor
+                  rows={draft.rows}
+                  players={draft.players}
+                  onChange={({ rows, players }) => setDraft({ ...draft, rows, players })}
+                />
+              )}
+              {draftLineupProblem && <p className="m-0 mb-3 text-xs text-red-400">{draftLineupProblem}</p>}
               <p className="m-0 mb-3 text-xs text-[#888]">
                 {draft.origin === 'live'
                   ? 'Saving updates the overlays immediately.'
@@ -1335,7 +1524,7 @@ function CueControlPanel({
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  disabled={!connected || !draftResult || draftResult.problems.size > 0 || draftResult.cues.length === 0}
+                  disabled={!connected || !draftSavable}
                   onClick={saveDraft}
                   className={PRIMARY_BUTTON}
                 >
@@ -1348,14 +1537,26 @@ function CueControlPanel({
                 </button>
                 <button
                   type="button"
-                  disabled={!draftResult || draftResult.problems.size > 0 || draftResult.cues.length === 0}
-                  onClick={() => draftResult && downloadCueSheet(draft.name, draftResult.cues)}
+                  disabled={!draftSavable}
+                  onClick={() => draftResult && downloadCueSheet(draft.name, draftResult.cues, draftPlayers)}
                   className={`${GHOST_BUTTON} sm:ml-auto`}
                   title="Download these cues as a .cue file without saving them to OBS"
                 >
                   <Download size={14} />
                   Export .cue
                 </button>
+                {viewMode === 'lineup' && (
+                  <button
+                    type="button"
+                    disabled={!draftSavable || draftPlayers.length === 0}
+                    onClick={() => draftResult && downloadLineupCsv(draft.name, draftResult.cues, draftPlayers)}
+                    className={GHOST_BUTTON}
+                    title="Download the lineup, one row per song and a column per player, as a .csv file"
+                  >
+                    <FileSpreadsheet size={14} />
+                    Export .csv
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -1372,19 +1573,32 @@ function CueControlPanel({
                 {songCount < cues.length && ` · ${cues.length - songCount} ${cues.length - songCount === 1 ? 'blank' : 'blanks'}`}
               </SectionLabel>
               <div className="flex flex-wrap gap-2">
+                <ModeSwitch mode={viewMode} playerCount={players.length} onChange={setViewMode} />
                 <button type="button" disabled={draft !== null} onClick={editLiveShow} className={GHOST_BUTTON}>
                   <Pencil size={14} />
                   Edit
                 </button>
                 <button
                   type="button"
-                  onClick={() => show && downloadCueSheet(show.name, show.cues)}
+                  onClick={() => show && downloadCueSheet(show.name, show.cues, show.players)}
                   className={GHOST_BUTTON}
                   title="Download the cue sheet, with artwork URLs, as a .cue file"
                 >
                   <Download size={14} />
                   Export
                 </button>
+                {viewMode === 'lineup' && (
+                  <button
+                    type="button"
+                    disabled={players.length === 0}
+                    onClick={() => show && downloadLineupCsv(show.name, show.cues, show.players)}
+                    className={GHOST_BUTTON}
+                    title="Download the lineup, one row per song and a column per player, as a .csv file"
+                  >
+                    <FileSpreadsheet size={14} />
+                    CSV
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={!connected || draft !== null}
@@ -1398,25 +1612,56 @@ function CueControlPanel({
             </div>
             {draft && (
               <p className="m-0 mb-2 text-xs text-amber-400">
-                Finish editing the cue sheet first: artwork and scenes are locked until you save or cancel.
+                Finish editing the cue sheet first: the song list is locked until you save or cancel.
               </p>
             )}
-            <p className="m-0 mb-3 text-xs text-[#888]">
-              Paste an image URL per song; it saves when you leave the field. Images load from the internet during
-              the show. Hosts that block cross-origin requests still show the art, but the card glow falls back to
-              blue.
-            </p>
-            {songCount > 1 && (
+            {viewMode === 'cue' ? (
+              <p className="m-0 mb-3 text-xs text-[#888]">
+                Paste an image URL per song; it saves when you leave the field. Images load from the internet during
+                the show. Hosts that block cross-origin requests still show the art, but the card glow falls back to
+                blue.
+              </p>
+            ) : (
+              <p className="m-0 mb-3 text-xs text-[#888]">
+                Pick or type each player&apos;s role; it saves when you leave the field. Add, rename or reorder players
+                with Edit. The lineup isn&apos;t shown on the overlays.
+              </p>
+            )}
+            {viewMode === 'cue' && songCount > 1 && (
               <ApplyToAllBar count={songCount} disabled={!connected || draft !== null} onApply={applyToLiveShow} />
             )}
-            <ol className="m-0 flex list-none flex-col gap-1.5 p-0">
+            {viewMode === 'lineup' && players.length === 0 ? (
+              <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-[#2a2a2a] px-4 py-6 text-center">
+                <p className="m-0 text-[13px] text-[#aaa]">No players yet</p>
+                <button type="button" disabled={draft !== null} onClick={editLiveShow} className={GHOST_BUTTON}>
+                  <UserPlus size={14} />
+                  Add players
+                </button>
+              </div>
+            ) : (
+            <div className={viewMode === 'lineup' ? 'overflow-x-auto' : undefined}>
+            <RoleDatalist id={LIVE_ROLES_LIST_ID} options={liveRoleOptions} />
+            <ol className={SONG_LIST[viewMode]}>
+              {viewMode === 'lineup' && (
+                // Player names, lined up over the role columns (rows have p-2.5 plus a 1px border).
+                <li aria-hidden="true" className="flex gap-x-3 px-[11px] text-[11px] font-semibold text-[#888]">
+                  <span className="flex-1" />
+                  <span className="flex gap-1.5">
+                    {players.map((p) => (
+                      <span key={p.id} className={`${ROLE_COLUMN} truncate`} title={p.name}>
+                        {p.name}
+                      </span>
+                    ))}
+                  </span>
+                </li>
+              )}
               {cues.map((cue, i) => {
                 const isCurrent = i === currentIndex;
                 const label = cue.blank ? cue.title || 'Blank' : cue.title;
                 return (
                   <li
                     key={cue.trackNumber}
-                    className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border px-2.5 py-2 ${
+                    className={`${SONG_ROW_LAYOUT[viewMode]} ${
                       isCurrent
                         ? 'border-green-500/40 bg-green-500/[0.06]'
                         : cue.blank
@@ -1457,28 +1702,48 @@ function CueControlPanel({
                         </span>
                       )}
                     </div>
-                    <div className="flex w-full min-w-0 sm:w-auto sm:flex-[1.3]">
-                      {!cue.blank && (
-                        <ArtworkInput
-                          cue={cue}
+                    {viewMode === 'cue' ? (
+                      <>
+                        <div className="flex w-full min-w-0 sm:w-auto sm:flex-[1.3]">
+                          {!cue.blank && (
+                            <ArtworkInput
+                              cue={cue}
+                              disabled={!connected || draft !== null}
+                              onSave={(artUrl) => saveArtwork(cue.trackNumber, artUrl)}
+                            />
+                          )}
+                        </div>
+                        <SceneSelect
+                          value={cue.scene}
+                          scenes={scenes}
+                          scenesKnown={connected}
                           disabled={!connected || draft !== null}
-                          onSave={(artUrl) => saveArtwork(cue.trackNumber, artUrl)}
+                          label={`OBS scene for ${label}`}
+                          className="w-full sm:w-[160px] sm:shrink-0"
+                          onChange={(scene) => saveScene(cue.trackNumber, scene)}
                         />
-                      )}
-                    </div>
-                    <SceneSelect
-                      value={cue.scene}
-                      scenes={scenes}
-                      scenesKnown={connected}
-                      disabled={!connected || draft !== null}
-                      label={`OBS scene for ${label}`}
-                      className="w-full sm:w-[160px] sm:shrink-0"
-                      onChange={(scene) => saveScene(cue.trackNumber, scene)}
-                    />
+                      </>
+                    ) : (
+                      <div className="flex gap-1.5">
+                        {players.map((p) => (
+                          <div key={p.id} className={ROLE_COLUMN}>
+                            <LiveRoleInput
+                              role={cue.roles[p.id] ?? ''}
+                              list={LIVE_ROLES_LIST_ID}
+                              label={`${p.name}'s role in ${label}`}
+                              disabled={!connected || draft !== null}
+                              onSave={(role) => saveRole(cue.trackNumber, p.id, role)}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </li>
                 );
               })}
             </ol>
+            </div>
+            )}
           </section>
         )}
 

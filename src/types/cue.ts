@@ -17,6 +17,18 @@ export interface Cue {
    * label for the control panel only.
    */
   blank: boolean;
+  /**
+   * Each player's role in this cue (player id → role, e.g. "Lead vocal"). A player with no
+   * entry has no role set. Control panel only; the overlays don't show it.
+   */
+  roles: Record<string, string>;
+}
+
+/** A band member with a column in the cue sheet's lineup. */
+export interface CuePlayer {
+  /** Stable id (`p1`, `p2`, …) that `Cue.roles` points at, so a rename keeps the roles. */
+  id: string;
+  name: string;
 }
 
 /**
@@ -28,4 +40,6 @@ export interface CueShow {
   /** Name of the OBS Media Source / VLC Video Source playing the show video. */
   sourceName: string;
   cues: Cue[];
+  /** Lineup columns, in order. */
+  players: CuePlayer[];
 }
