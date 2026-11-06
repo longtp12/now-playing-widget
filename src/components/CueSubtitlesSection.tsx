@@ -3,9 +3,17 @@ import { Captions, FileText, Film, LoaderCircle, Minus, Plus, RotateCcw, Trash2,
 import { buildOverlayUrl, formatCueTime, type ObsConnection } from '../lib/cueSheet';
 import { isVideoFile, VIDEO_FILE_ACCEPT } from '../lib/videoChapters';
 import { RipCancelledError, ripSubtitles, type RipJob, type RipResult } from '../lib/ripSubtitles';
-import { activeEvents, isSubtitleFile, styleCounts, SUBTITLE_FILE_ACCEPT, trackLabel } from '../lib/subtitles';
+import {
+  activeEvents,
+  isSubtitleFile,
+  styleCounts,
+  SUBTITLE_FILE_ACCEPT,
+  toSubtitleStyle,
+  trackLabel,
+} from '../lib/subtitles';
 import { mediaCursorNow, type MediaStatus } from '../hooks/useObs';
-import type { CueSubtitles, SubtitleTrack } from '../types/subtitles';
+import type { CueSubtitles, SubtitleStyle, SubtitleTrack } from '../types/subtitles';
+import { CueSubtitleStyleEditor } from './CueSubtitleStyleEditor';
 import {
   ARMED_BUTTON,
   CopyField,
@@ -18,8 +26,8 @@ import {
 import { useConfirm } from '../hooks/useConfirm';
 
 const OFFSET_STEP_MS = 100;
-/** Offset clicks are batched: the whole subtitle set is rewritten in OBS on each save. */
-const OFFSET_SAVE_DELAY_MS = 400;
+/** Offset clicks and style drags are batched: the whole subtitle set is rewritten in OBS on each save. */
+const SETTINGS_SAVE_DELAY_MS = 400;
 const PREVIEW_TICK_MS = 250;
 
 const ICON_BUTTON =
@@ -187,28 +195,40 @@ export function CueSubtitlesSection({
     const tracks = draft.rip.tracks.filter((t) => draft.selected.has(t.id));
     const hiddenStyles = Object.fromEntries(tracks.map((t) => [t.id, draft.hidden[t.id] ?? []]));
     const ok = await run(() =>
-      saveSubtitles({ fileName: draft.rip.fileName, offsetMs: subtitles?.offsetMs ?? 0, tracks, hiddenStyles }),
+      saveSubtitles({
+        fileName: draft.rip.fileName,
+        offsetMs: subtitles?.offsetMs ?? 0,
+        tracks,
+        hiddenStyles,
+        ...(subtitles?.style ? { style: subtitles.style } : {}),
+      }),
     );
     if (ok) setDraft(null);
   }
 
-  // ── Offset: shown at once, saved to OBS after the clicks settle ──
-  const [pendingOffset, setPendingOffset] = useState<number | null>(null);
-  const offsetMs = pendingOffset ?? subtitles?.offsetMs ?? 0;
+  // ── Offset and style: shown at once, saved to OBS together after the changes settle ──
+  const [pending, setPending] = useState<{ offsetMs?: number; style?: SubtitleStyle } | null>(null);
+  const offsetMs = pending?.offsetMs ?? subtitles?.offsetMs ?? 0;
+  const style = pending?.style ?? toSubtitleStyle(subtitles?.style);
+  const setPendingOffset = (ms: number) => setPending((p) => ({ ...p, offsetMs: ms }));
+  const setPendingStyle = (next: SubtitleStyle) => setPending((p) => ({ ...p, style: next }));
   useEffect(() => {
-    if (pendingOffset === null || !subtitles) return;
-    if (pendingOffset === subtitles.offsetMs) {
-      setPendingOffset(null);
+    if (pending === null || !subtitles) return;
+    const offsetSaved = pending.offsetMs === undefined || pending.offsetMs === subtitles.offsetMs;
+    const styleSaved =
+      pending.style === undefined || JSON.stringify(pending.style) === JSON.stringify(toSubtitleStyle(subtitles.style));
+    if (offsetSaved && styleSaved) {
+      setPending(null);
       return;
     }
     const id = setTimeout(() => {
-      saveSubtitles({ ...subtitles, offsetMs: pendingOffset }).catch((err: unknown) => {
-        setError(err instanceof Error ? err.message : 'Saving the offset to OBS failed');
-        setPendingOffset(null);
+      saveSubtitles({ ...subtitles, ...pending }).catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : 'Saving to OBS failed');
+        setPending(null);
       });
-    }, OFFSET_SAVE_DELAY_MS);
+    }, SETTINGS_SAVE_DELAY_MS);
     return () => clearTimeout(id);
-  }, [pendingOffset, subtitles, saveSubtitles]);
+  }, [pending, subtitles, saveSubtitles]);
 
   function saveHidden(trackId: string, hidden: string[]) {
     if (!subtitles) return;
@@ -218,6 +238,11 @@ export function CueSubtitlesSection({
   const playing = media?.state === 'playing';
   useTick(Boolean(subtitles) && !draft && playing, PREVIEW_TICK_MS);
   const cursorMs = media && media.state !== 'stopped' ? mediaCursorNow(media) - offsetMs : null;
+  const previewTrack = subtitles?.tracks[0];
+  const previewEvents =
+    previewTrack && cursorMs !== null
+      ? activeEvents(previewTrack.events, cursorMs, new Set(subtitles.hiddenStyles[previewTrack.id] ?? []))
+      : [];
 
   const dropZone = (
     <div
@@ -447,7 +472,17 @@ export function CueSubtitlesSection({
                 })}
               </div>
 
-              <div className="mt-3 flex flex-wrap items-center gap-2">
+              <div className="mt-4 border-t border-[#2a2a2a] pt-3">
+                <SectionLabel>Style</SectionLabel>
+                <CueSubtitleStyleEditor
+                  style={style}
+                  liveEvents={previewEvents}
+                  disabled={!connected}
+                  onChange={setPendingStyle}
+                />
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   disabled={!connected || saving}
@@ -467,8 +502,9 @@ export function CueSubtitlesSection({
       {error && <p className="mt-2 mb-0 text-xs text-red-400">{error}</p>}
       <p className="mt-2 mb-0 text-xs text-[#888]">
         In OBS add each URL as a Browser source (1920×1080) above the show video in the same scene. Options before the{' '}
-        <code>#</code>: <code>&amp;pos=top</code>, <code>&amp;size=56</code>, <code>&amp;box=1</code> for a dark caption
-        box, <code>&amp;offset=-200</code> for that overlay only.
+        <code>#</code>, for that overlay only: <code>&amp;pos=top</code>, <code>&amp;size=56</code>,{' '}
+        <code>&amp;box=1</code> (or <code>0</code>) override the style above; <code>&amp;offset=-200</code> adds to the
+        sync offset.
       </p>
     </section>
   );

@@ -1,5 +1,5 @@
 import type { MkvTextTrack } from './mkvSubtitles';
-import type { CueSubtitles, SubtitleEvent, SubtitleTrack } from '../types/subtitles';
+import type { CueSubtitles, SubtitleEvent, SubtitleStyle, SubtitleTrack } from '../types/subtitles';
 
 /** Subtitle files the panel accepts besides a video. */
 export const SUBTITLE_FILE_ACCEPT = '.ass,.ssa,.srt,.vtt';
@@ -370,7 +370,62 @@ export function toCueSubtitles(value: unknown): CueSubtitles | null {
     offsetMs: typeof value.offsetMs === 'number' && Number.isFinite(value.offsetMs) ? value.offsetMs : 0,
     tracks,
     hiddenStyles,
+    ...(isRecord(value.style) ? { style: toSubtitleStyle(value.style) } : {}),
   };
+}
+
+export const DEFAULT_SUBTITLE_STYLE: SubtitleStyle = {
+  position: 'bottom',
+  look: 'outline',
+  sizePx: 48,
+  color: '#ffffff',
+  fontWeight: 700,
+  maxWidthPct: 88,
+  marginPct: 7,
+  lineHeight: 1.3,
+  lineGapEm: 0.25,
+  letterSpacingEm: 0,
+  outlineWidth: 0.14,
+  boxOpacity: 0.7,
+};
+
+type NumericStyleKey = {
+  [K in keyof SubtitleStyle]: SubtitleStyle[K] extends number ? K : never;
+}[keyof SubtitleStyle];
+
+/** Slider range of each numeric style value; stored values are clamped to it. */
+export const SUBTITLE_STYLE_RANGES: Record<NumericStyleKey, { min: number; max: number; step: number }> = {
+  sizePx: { min: 12, max: 200, step: 1 },
+  fontWeight: { min: 100, max: 900, step: 100 },
+  maxWidthPct: { min: 20, max: 100, step: 1 },
+  marginPct: { min: 0, max: 40, step: 0.5 },
+  lineHeight: { min: 0.8, max: 2.5, step: 0.05 },
+  lineGapEm: { min: 0, max: 2, step: 0.05 },
+  letterSpacingEm: { min: -0.1, max: 0.5, step: 0.01 },
+  outlineWidth: { min: 0, max: 0.4, step: 0.01 },
+  boxOpacity: { min: 0, max: 1, step: 0.05 },
+};
+
+/** Fills in defaults and clamps every value; accepts anything read back from OBS. */
+export function toSubtitleStyle(value: unknown): SubtitleStyle {
+  const v = isRecord(value) ? value : {};
+  const style: SubtitleStyle = {
+    ...DEFAULT_SUBTITLE_STYLE,
+    position: v.position === 'top' ? 'top' : 'bottom',
+    look: v.look === 'box' ? 'box' : 'outline',
+    color: typeof v.color === 'string' && /^#[0-9a-f]{6}$/i.test(v.color) ? v.color : DEFAULT_SUBTITLE_STYLE.color,
+  };
+  for (const key of Object.keys(SUBTITLE_STYLE_RANGES) as NumericStyleKey[]) {
+    const n = v[key];
+    const { min, max } = SUBTITLE_STYLE_RANGES[key];
+    if (typeof n === 'number' && Number.isFinite(n)) style[key] = Math.min(max, Math.max(min, n));
+  }
+  return style;
+}
+
+/** Identifies a line on screen, as a React key and to tell when the lines shown change. */
+export function subtitleEventKey(e: SubtitleEvent): string {
+  return `${e.startMs}|${e.endMs}|${e.text}`;
 }
 
 /** Human label for a track: "English [JPN BD] · en". */

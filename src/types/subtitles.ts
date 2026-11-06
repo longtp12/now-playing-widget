@@ -32,4 +32,31 @@ export interface CueSubtitles {
   tracks: SubtitleTrack[];
   /** Per track id: ASS style names not to show (e.g. on-screen sign translations). */
   hiddenStyles: Record<string, string[]>;
+  /** Overlay look, set in /cue/control. Missing means the defaults. */
+  style?: SubtitleStyle;
+}
+
+export type SubtitlePosition = 'bottom' | 'top';
+export type SubtitleLook = 'outline' | 'box';
+
+/** How the `/cue/subtitles` overlay draws lines. Sizes are in 1920×1080 browser-source pixels. */
+export interface SubtitleStyle {
+  position: SubtitlePosition;
+  look: SubtitleLook;
+  sizePx: number;
+  /** Text color, `#rrggbb`. */
+  color: string;
+  fontWeight: number;
+  /** Widest a line may get before it wraps, as % of the screen width. */
+  maxWidthPct: number;
+  /** Distance from the top / bottom edge, as % of the screen height. */
+  marginPct: number;
+  lineHeight: number;
+  /** Space between two lines on screen at once, in em. */
+  lineGapEm: number;
+  letterSpacingEm: number;
+  /** Outline look: stroke width as a fraction of the text size. */
+  outlineWidth: number;
+  /** Box look: opacity of the dark box, 0–1. */
+  boxOpacity: number;
 }
