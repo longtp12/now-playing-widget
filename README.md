@@ -213,6 +213,41 @@ A blank is a stretch of the video that isn't a song, such as MC talk, an intermi
 - **Standard CUE:** `REM BLANK` inside the track. Its `TITLE` is the label. Exports write it this way.
 - **Video chapters:** a chapter named `-` or `- MC talk`, or with no name.
 
+### Song files (playlist)
+
+Instead of one long show video, you can load **one file per song** (video or audio) and arrange the order. The files play one after another in the same Media Source, and the overlays treat them as one long show: Now Playing, Up Next, the Queue Strip, jumps, scene switching and the lineup all work the same.
+
+1. In OBS, use a **Media Source** for the show (not a VLC Video Source, which keeps its own playlist). It can start with any file loaded.
+2. In **Cue sheet** on `/cue/control`, click **Song files** and pick the files, or drop several files at once (any audio file also starts a playlist). MP4 / MOV / MKV / WebM and MP3 / M4A / AAC / WAV / FLAC / OGG / Opus all work.
+3. **Folder:** a browser can't see where a picked file lives on disk, so enter the folder the files are in, on the computer running OBS (for example `/Users/you/Music/Show` or `C:\Users\you\Music\Show`). On a Mac, select the folder in Finder and press ⌥⌘C (Copy as Pathname); on Windows, Shift + right-click it and choose Copy as path. It has to be a full path: a playlist with bare file names can't be saved. It's prefilled with the playlist's folder, the folder of the file OBS has loaded, or the last folder used in this browser. Changing it moves every row that was in the old folder; edit a row's path for a file somewhere else.
+4. Each file's length, title, artist and album are read from the file itself, in the browser (nothing is uploaded). Without tags, an `Artist - Title.mp3` file name is used. Fix anything in the editor, drag rows to change the play order, set scenes, then click **Use this playlist**.
+5. To change the order later, click **Edit** on the song list, or drop more files on the cue sheet box to add them. Nothing reaches OBS or the overlays until you save.
+
+- **Into next** (per song, in the editor and on the song list): how the song leads into the one after it.
+  - **Crossfade *n* s:** the next song starts *n* s before this one ends and they blend (an equal-power audio fade, and a picture fade for videos). Needs deck B.
+  - **Cold start:** the next song starts the moment this one ends.
+  - **Gap *n* s:** *n* s of silence, then the next song. The Playback section counts down, with **Start now** and **Hold**.
+  - **Hold:** a mid-set break. The song stops at its end and the overlays keep showing it, paused; **Play** (or **Start now**) starts the next song.
+  - **Every song into the next** in the editor sets all songs at once; then set the exceptions. New songs copy the last song's setting.
+- **Jumps** (Next, Previous, a row's ▶): while a song plays, the target crossfades in over 1.5 s with no silence; while paused it stays paused; from a gap, a break or a stop it just starts.
+
+#### Two decks (gapless starts and crossfades)
+
+One Media Source has to close a song before it can open the next, which leaves a short gap and can't crossfade. Add a **second Media Source** and pick it as **Deck B** under the source picker. The two take turns: the next song waits on the other deck, preloaded, muted, hidden and paused, so it starts on the dot.
+
+1. In OBS, add a second Media Source with any file, and put both decks in every scene that shows the songs, one on top of the other.
+2. Pick it as **Deck B** in `/cue/control`. The panel checks both decks; click **Fix in OBS** if it lists problems. That unticks "Restart playback when source becomes active", "Close file when inactive" and "Loop", ticks "Show nothing when playback ends", and adds a Color Correction filter named *Now Playing deck fade*, whose opacity hides the waiting deck and fades the picture.
+3. The panel sets the decks' volumes during a crossfade and puts them back after, so set each deck's fader where you want it in OBS (the same for both, usually).
+
+- **Keep the control page open**, ideally as an OBS Custom Browser Dock: `/cue/control` starts the songs, runs the fades and counts down gaps, the same as scene switching. With the OBS dock and a tab both open, only one drives the decks (the one you used last); the Playback section says which. If the driving page closes mid-fade, the next one to take over puts the volumes back.
+- **Without deck B**, everything still works on one Media Source, with a short gap at each change; crossfades play as cold starts.
+- **Wrong path:** OBS can only check a file when it plays it. If it can't open one, the Playback section says which file and where it looked.
+- **Lengths:** once OBS plays a file, the panel corrects its stored length if MediaInfo's was off by more than half a second (VBR MP3s), so the songs after it stay in sync.
+- **Remote helpers** can reorder, retitle, remove songs, turn them into blanks, change Into next, and use Start now / Hold, but only the streamer can add files or pick deck B.
+- **Blanks** in a playlist are files too, such as an MC or intermission clip: they play, but Now Playing hides during them.
+- **Export** writes a `.cue` with `REM FILE "path"`, `REM DURATION ms` and `REM TRANSITION "crossfade 4000"` (or `cold`, `gap 5000`, `hold`) per track; loading it again restores the playlist.
+- **Subtitles** aren't available for playlists: they follow one video's timeline.
+
 ### Cues from video chapter markers
 
 Instead of a cue sheet you can drop the show video (MP4, MOV, MKV or WebM) and use its chapter markers. Add a marker at the start of each song in your video editor (Resolve, Premiere, Final Cut) or with ffmpeg / mkvtoolnix, name it `Artist - Title`, and export with chapters. Chapters without a ` - ` come in as a title only, ready to fill in.

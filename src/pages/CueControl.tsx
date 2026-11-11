@@ -11,6 +11,9 @@ import {
   ImageOff,
   Link,
   ListChecks,
+  Hourglass,
+  Wrench,
+  ListMusic,
   LoaderCircle,
   Pause,
   Pencil,
@@ -48,6 +51,17 @@ import {
   collectRoleOptions,
   moveCueRow,
   newDraftRow,
+  basename,
+  dirname,
+  isAbsolutePath,
+  isPlaylistShow,
+  joinPath,
+  playlistRowsToCues,
+  samePath,
+  DEFAULT_TRANSITION,
+  describeTransition,
+  withPlaylistTimes,
+  splitArtistTitle,
   parseCueSheet,
   parseCueLabel,
   parseCueTime,
@@ -58,7 +72,15 @@ import {
   type CueParseError,
   type ObsConnection,
 } from '../lib/cueSheet';
-import { VIDEO_FILE_ACCEPT, isVideoFile, readVideoChapters } from '../lib/videoChapters';
+import {
+  MEDIA_FILE_ACCEPT,
+  VIDEO_FILE_ACCEPT,
+  isAudioFile,
+  isMediaFile,
+  isVideoFile,
+  readMediaInfo,
+  readVideoChapters,
+} from '../lib/videoChapters';
 import {
   ROOM_DURATIONS_HOURS,
   buildInviteUrl,
@@ -75,7 +97,9 @@ import {
 } from '../hooks/useObs';
 import { useCueRoomHost, type UseCueRoomHostResult } from '../hooks/useCueRoomHost';
 import { useCueRoomClient } from '../hooks/useCueRoomClient';
-import type { Cue, CuePlayer, CueShow } from '../types/cue';
+import type { Cue, CuePlayer, CueShow, CueShowKind, CueTransition } from '../types/cue';
+import { effectiveTransition, type DeckCheck } from '../lib/playlistDecks';
+import type { PlaylistWait } from '../hooks/usePlaylistDecks';
 import {
   DndContext,
   KeyboardSensor,
@@ -89,6 +113,8 @@ import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalList
 import { CSS } from '@dnd-kit/utilities';
 import { CueSubtitlesSection } from '../components/CueSubtitlesSection';
 import { CueLineupEditor, RoleDatalist, RoleInput } from '../components/CueLineupEditor';
+import { CuePlaylistEditor } from '../components/CuePlaylistEditor';
+import { CueTransitionPicker } from '../components/CueTransitionPicker';
 import {
   ARMED_BUTTON,
   CopyField,
@@ -98,6 +124,7 @@ import {
   GHOST_BUTTON,
   PANEL,
   PRIMARY_BUTTON,
+  SceneSelect,
   SectionLabel,
 } from '../components/cuePanelUi';
 import { useConfirm } from '../hooks/useConfirm';
@@ -185,6 +212,23 @@ function storeConnection(conn: ObsConnection) {
 const LEAD_IN_STORAGE_KEY = 'cueControl.leadIn';
 const AUTO_SCENE_STORAGE_KEY = 'cueControl.autoScene';
 const HELPER_NAME_STORAGE_KEY = 'cueControl.helperName';
+const LAST_FOLDER_STORAGE_KEY = 'cueControl.playlistFolder';
+
+function loadLastFolder(): string {
+  try {
+    return localStorage.getItem(LAST_FOLDER_STORAGE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function storeLastFolder(folder: string) {
+  try {
+    localStorage.setItem(LAST_FOLDER_STORAGE_KEY, folder);
+  } catch {
+    // Storage blocked: the folder just isn't remembered.
+  }
+}
 /** How far before a song's start a jump lands, so the song doesn't start mid-beat. */
 const LEAD_IN_MS = 2_000;
 /** How long after a jump to read back where OBS started, and how far off counts as a miss. */
@@ -294,55 +338,6 @@ function ArtworkInput({
 
 // ── Scene picker ──────────────────────────────────────────────────────────────
 
-/**
- * OBS scene for one cue. A saved scene OBS no longer has stays selectable, flagged
- * "(not found)" once the scene list is known, so it isn't dropped silently.
- */
-function SceneSelect({
-  value,
-  scenes,
-  scenesKnown,
-  disabled,
-  label,
-  className,
-  onChange,
-}: {
-  readonly value: string | null;
-  readonly scenes: string[];
-  /** False while disconnected, when an empty list doesn't mean the scene is gone. */
-  readonly scenesKnown: boolean;
-  readonly disabled: boolean;
-  readonly label: string;
-  /** Layout only (width, grid placement). */
-  readonly className: string;
-  readonly onChange: (scene: string | null) => void;
-}) {
-  const unlisted = value !== null && !scenes.includes(value);
-  return (
-    <select
-      value={value ?? ''}
-      disabled={disabled}
-      onChange={(e) => onChange(e.target.value || null)}
-      aria-label={label}
-      title={value ?? 'No scene change'}
-      className={`${FIELD} ${className}`}
-    >
-      <option value="">No scene change</option>
-      {unlisted && (
-        <option value={value}>
-          {value}
-          {scenesKnown ? ' (not found)' : ''}
-        </option>
-      )}
-      {scenes.map((scene) => (
-        <option key={scene} value={scene}>
-          {scene}
-        </option>
-      ))}
-    </select>
-  );
-}
-
 // ── Apply to all songs ────────────────────────────────────────────────────────
 
 /** Fields set on every song at once; a missing field leaves each song's own value. */
@@ -430,7 +425,7 @@ function ApplyToAllBar({
 // ── Cue sheet editor ──────────────────────────────────────────────────────────
 
 /** Where the rows being edited came from: an uploaded cue sheet, a video's chapters, or the live show. */
-type DraftOrigin = 'file' | 'video' | 'live';
+type DraftOrigin = 'file' | 'video' | 'files' | 'live';
 
 interface CueDraft {
   origin: DraftOrigin;
@@ -445,7 +440,14 @@ interface CueDraft {
   skipped: CueParseError[];
   /** Length of the imported video, when known. */
   videoDurationMs: number | null;
+  /** `playlist`: one song file per row, played in row order. */
+  kind: CueShowKind;
+  /** Playlist drafts: the folder new files are added from. */
+  folder: string;
 }
+
+/** How many song files are read at once (each read loads its own MediaInfo instance). */
+const READ_CONCURRENCY = 4;
 
 // Mobile: time | artist | remove, with the title and then the scene under the artist.
 // From sm up: one line.
@@ -863,6 +865,17 @@ interface CueControlPanelProps {
   readonly activity: CueActivity | null;
   /** A scene renamed in OBS, so an open draft follows it. */
   readonly renamedScene?: SceneRename | null;
+  /** Streamer's panel only: the file OBS's show source has loaded, to prefill a playlist's folder. */
+  readonly loadedFile?: string | null;
+  /** Streamer's panel only: why moving on to the next song file failed. */
+  readonly playlistError?: string | null;
+  /** Streamer's panel only: a gap counting down or a break waiting for Play. */
+  readonly playlistWait?: PlaylistWait | null;
+  /** Streamer's panel only: whether this panel drives the playlist decks right now. */
+  readonly drivingPlaylist?: boolean;
+  /** Streamer's panel only: checks / fixes the two decks' OBS setup. */
+  readonly checkDecks?: () => Promise<DeckCheck[]>;
+  readonly fixDecks?: () => Promise<void>;
   /** Sections after the song list (the streamer's remote-helper and overlay URL sections). */
   readonly children?: ReactNode;
 }
@@ -880,6 +893,12 @@ function CueControlPanel({
   onAutoSceneChange,
   activity,
   renamedScene,
+  loadedFile = null,
+  playlistError = null,
+  playlistWait = null,
+  drivingPlaylist = false,
+  checkDecks,
+  fixDecks,
   children,
 }: CueControlPanelProps) {
   const {
@@ -931,13 +950,64 @@ function CueControlPanel({
   const sourceName = show?.sourceName ?? '';
   const sourceMissing = sourceName !== '' && inputs.length > 0 && !inputs.some((i) => i.name === sourceName);
 
+  const playlist = isPlaylistShow(show);
+  const sourceKind = inputs.find((i) => i.name === sourceName)?.kind;
+  const sourceNameB = playlist ? (show?.sourceNameB ?? '') : '';
+  const sourceBMissing = sourceNameB !== '' && inputs.length > 0 && !inputs.some((i) => i.name === sourceNameB);
+  /** Crossfades need both decks; with one, they play as cold starts. */
+  const crossfadeAvailable = sourceNameB !== '' && sourceNameB !== sourceName;
+
   function chooseSource(name: string) {
-    void save({ name: show?.name ?? '', cues: show?.cues ?? [], players: show?.players ?? [], sourceName: name });
+    const base = show ?? { name: '', cues: [], players: [] };
+    // Picking deck B as deck A leaves one deck, which changes where crossfades overlap.
+    const both = Boolean(sourceNameB && sourceNameB !== name);
+    void save({ ...base, sourceName: name, cues: playlist ? withPlaylistTimes(base.cues, both) : base.cues });
+  }
+
+  function chooseSourceB(name: string) {
+    if (!show) return;
+    const next: CueShow = { ...show, cues: withPlaylistTimes(show.cues, Boolean(name && name !== sourceName)) };
+    if (name) next.sourceNameB = name;
+    else delete next.sourceNameB;
+    void save(next);
+  }
+
+  // ── Deck setup check (streamer's panel, playlist shows) ──
+  const [deckChecks, setDeckChecks] = useState<DeckCheck[] | null>(null);
+  const [fixingDecks, setFixingDecks] = useState(false);
+  const refreshDeckChecks = useCallback(async () => {
+    if (!checkDecks) return;
+    try {
+      setDeckChecks(await checkDecks());
+    } catch (err) {
+      console.error('[CueControl] checking the decks failed:', err);
+      setDeckChecks(null);
+    }
+  }, [checkDecks]);
+  useEffect(() => {
+    if (connected && playlist) void refreshDeckChecks();
+  }, [connected, playlist, sourceName, sourceNameB, refreshDeckChecks]);
+  const deckProblems = deckChecks?.filter((c) => c.problems.length > 0) ?? [];
+
+  async function runFixDecks() {
+    if (!fixDecks) return;
+    setFixingDecks(true);
+    try {
+      await fixDecks();
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : "Couldn't change the deck settings in OBS");
+    } finally {
+      setFixingDecks(false);
+      void refreshDeckChecks();
+    }
   }
 
   // ── Cue sheet import + editing ──
   const cueFileRef = useRef<HTMLInputElement>(null);
   const videoFileRef = useRef<HTMLInputElement>(null);
+  const songFilesRef = useRef<HTMLInputElement>(null);
+  /** Playlist rows whose files are still being read. */
+  const [readingRows, setReadingRows] = useState<ReadonlySet<string>>(() => new Set());
   const [draft, setDraft] = useState<CueDraft | null>(null);
   const [viewMode, setViewModeState] = useState<ViewMode>(loadViewMode);
   function setViewMode(mode: ViewMode) {
@@ -959,9 +1029,119 @@ function CueControlPanel({
     return { rows: withPreviousRoles(scened, prev), players: show?.players ?? [] };
   }
 
+  /** Several files, or any audio file, start a playlist; one video is read for its chapters. */
+  function readDropped(files: File[]) {
+    if (files.length === 0 || readingFile) return;
+    const media = files.filter(isMediaFile);
+    if (mode === 'host' && (media.length > 1 || media.some(isAudioFile))) addSongFiles(media);
+    else void readFile(files[0]);
+  }
+
+  /**
+   * Where new song files are: the playlist's folder, else the folder of the file OBS has
+   * loaded, else the last folder used in this browser. Only full paths count.
+   */
+  function defaultFolder(): string {
+    const loadedDir = loadedFile ? dirname(loadedFile) : '';
+    return [show?.folder ?? '', loadedDir, loadLastFolder()].find(isAbsolutePath) ?? '';
+  }
+
+  /**
+   * Adds song files to the open playlist draft (or starts one), then reads each file's
+   * length and tags in the background.
+   */
+  function addSongFiles(files: File[]) {
+    setImportError(null);
+    if (files.length === 0) return;
+    const base = draft?.kind === 'playlist' ? draft : null;
+    const folder = base?.folder ?? defaultFolder();
+    // New songs lead into the next the way the last song in the list does.
+    const lastNext =
+      base?.rows.at(-1)?.next ?? (isPlaylistShow(show) ? show?.cues.at(-1)?.next : undefined) ?? DEFAULT_TRANSITION;
+    const added = files.map((file) => {
+      const { artist, title } = splitArtistTitle(stripExtension(file.name));
+      return {
+        file,
+        row: newDraftRow({ artist, title, next: lastNext, file: { path: joinPath(folder, file.name), durationMs: null } }),
+      };
+    });
+    const newRows = added.map((a) => a.row);
+    if (base) {
+      setDraft({ ...base, rows: [...base.rows, ...newRows] });
+    } else {
+      const prev = show?.cues ?? [];
+      setDraft({
+        origin: 'files',
+        label: files.length === 1 ? files[0].name : `${files.length} song files`,
+        name: show?.name ?? '',
+        ...(isPlaylistShow(show)
+          ? { rows: [...cuesToDraftRows(prev), ...newRows], players: show?.players ?? [] }
+          : withLineup(newRows)),
+        skipped: [],
+        videoDurationMs: null,
+        kind: 'playlist',
+        folder,
+      });
+    }
+    setReadingRows((prev) => new Set([...prev, ...newRows.map((r) => r.id)]));
+
+    const queue = [...added];
+    const readNext = async (): Promise<void> => {
+      const next = queue.shift();
+      if (!next) return;
+      const { file, row } = next;
+      try {
+        const info = await readMediaInfo(file);
+        setDraft((d) => {
+          if (!d) return d;
+          return {
+            ...d,
+            rows: d.rows.map((r) => {
+              if (r.id !== row.id) return r;
+              // Tags win over the file name, but never over what was typed meanwhile.
+              const typed = r.artist !== row.artist || r.title !== row.title;
+              return {
+                ...r,
+                artist: !typed && info.artist ? info.artist : r.artist,
+                title: !typed && info.title ? info.title : r.title,
+                album: r.album || info.album,
+                file: { path: r.file?.path ?? '', durationMs: info.durationMs },
+              };
+            }),
+          };
+        });
+      } catch (err) {
+        console.error('[CueControl] reading a song file failed:', err);
+      } finally {
+        setReadingRows((prev) => {
+          const left = new Set(prev);
+          left.delete(row.id);
+          return left;
+        });
+      }
+      return readNext();
+    };
+    for (let i = 0; i < Math.min(READ_CONCURRENCY, added.length); i++) void readNext();
+  }
+
+  /** Moves the rows that were in the old folder to the new one. */
+  function changeFolder(folder: string) {
+    setDraft((d) => {
+      if (!d) return d;
+      const old = d.folder;
+      return {
+        ...d,
+        folder,
+        rows: d.rows.map((r) =>
+          r.file && samePath(dirname(r.file.path), old) ? { ...r, file: { ...r.file, path: joinPath(folder, basename(r.file.path)) } } : r,
+        ),
+      };
+    });
+  }
+
   async function readFile(file: File) {
     setImportError(null);
-    if (!isVideoFile(file)) {
+    if (!isVideoFile(file) && !isAudioFile(file)) {
       const parsed = parseCueSheet(await file.text());
       setDraft({
         origin: 'file',
@@ -970,14 +1150,22 @@ function CueControlPanel({
         ...withLineup(cuesToDraftRows(parsed.cues), parsed.players),
         skipped: parsed.errors,
         videoDurationMs: null,
+        kind: parsed.kind,
+        folder: parsed.kind === 'playlist' ? dirname(parsed.cues[0]?.file?.path ?? '') : '',
       });
+      return;
+    }
+    if (isAudioFile(file)) {
+      if (mode === 'host') addSongFiles([file]);
       return;
     }
     setReadingFile(file.name);
     try {
       const { chapters, durationMs } = await readVideoChapters(file);
       if (chapters.length === 0) {
-        setImportError(`${file.name} has no chapter markers. ${VIDEO_TIP}`);
+        setImportError(
+          `${file.name} has no chapter markers. ${VIDEO_TIP}${mode === 'host' ? ' To play it as one song, use Song files.' : ''}`,
+        );
         return;
       }
       setDraft({
@@ -987,6 +1175,8 @@ function CueControlPanel({
         ...withLineup(chapters.map((c) => newDraftRow({ time: formatCueTimeExact(c.startMs), ...parseCueLabel(c.title) }))),
         skipped: [],
         videoDurationMs: durationMs,
+        kind: 'video',
+        folder: '',
       });
     } catch (err) {
       console.error('[CueControl] reading video chapters failed:', err);
@@ -1001,29 +1191,50 @@ function CueControlPanel({
     setImportError(null);
     setDraft({
       origin: 'live',
-      label: 'Current cue sheet',
+      label: isPlaylistShow(show) ? 'Current playlist' : 'Current cue sheet',
       name: show.name,
       rows: cuesToDraftRows(show.cues),
       players: show.players,
       skipped: [],
       videoDurationMs: null,
+      kind: isPlaylistShow(show) ? 'playlist' : 'video',
+      folder: defaultFolder(),
     });
   }
 
-  const draftResult = draft ? draftRowsToCues(draft.rows, draft.players) : null;
+  const draftIsPlaylist = draft?.kind === 'playlist';
+  const draftResult = draft
+    ? draftIsPlaylist
+      ? playlistRowsToCues(draft.rows, draft.players, crossfadeAvailable)
+      : draftRowsToCues(draft.rows, draft.players)
+    : null;
   const draftLineupProblem = draft ? lineupProblem(draft.players) : null;
+  const draftReading = draftIsPlaylist && draft.rows.some((r) => readingRows.has(r.id));
   const draftSavable =
-    draftResult !== null && draftResult.problems.size === 0 && draftResult.cues.length > 0 && !draftLineupProblem;
+    draftResult !== null &&
+    draftResult.problems.size === 0 &&
+    draftResult.cues.length > 0 &&
+    !draftLineupProblem &&
+    !draftReading;
   const draftPlayers = draft?.players.map((p) => ({ ...p, name: p.name.trim() })) ?? [];
 
   function saveDraft() {
     if (!draft || !draftResult) return;
-    void save({
+    const next: CueShow = {
       name: draft.name,
       sourceName,
       cues: mergeArtwork(draftResult.cues, show?.cues ?? []),
       players: draftPlayers,
-    }).then((ok) => {
+    };
+    if (draft.kind === 'playlist') {
+      next.kind = 'playlist';
+      if (sourceNameB) next.sourceNameB = sourceNameB;
+      if (draft.folder.trim()) {
+        next.folder = draft.folder.trim();
+        storeLastFolder(next.folder);
+      }
+    }
+    void save(next).then((ok) => {
       if (ok) setDraft(null);
     });
   }
@@ -1060,6 +1271,12 @@ function CueControlPanel({
     });
   }
 
+  function saveTransition(trackNumber: number, transition: CueTransition) {
+    if (!show) return;
+    const cues = show.cues.map((c) => (c.trackNumber === trackNumber ? { ...c, next: transition } : c));
+    void save({ ...show, cues: withPlaylistTimes(cues, crossfadeAvailable) });
+  }
+
   function saveScene(trackNumber: number, scene: string | null) {
     if (!show) return;
     void save({ ...show, cues: show.cues.map((c) => (c.trackNumber === trackNumber ? { ...c, scene } : c)) });
@@ -1073,7 +1290,7 @@ function CueControlPanel({
   }, [renamedScene]);
 
   // ── Live position ──
-  useTicker(media?.state === 'playing', 250);
+  useTicker(media?.state === 'playing' || playlistWait?.kind === 'gap', 250);
   const cues = show?.cues ?? NO_CUES;
   const numbers = songNumbers(cues);
   const songCount = cues.filter((c) => !c.blank).length;
@@ -1093,7 +1310,8 @@ function CueControlPanel({
   // ── Playback control ──
   const { armed, confirm } = useConfirm();
   const [leadIn, setLeadIn] = useState(() => loadFlag(LEAD_IN_STORAGE_KEY, true));
-  const leadInMs = leadIn ? LEAD_IN_MS : 0;
+  // A playlist's songs each start at the top of their own file, so there's nothing to lead in from.
+  const leadInMs = leadIn && !playlist ? LEAD_IN_MS : 0;
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const canControl = connected && media !== null;
 
@@ -1192,6 +1410,29 @@ function CueControlPanel({
     return () => clearTimeout(id);
   }, [mode, autoScene, media, cues, currentIndex]);
 
+  /** What happens after the playing song, for the Playback section. */
+  function playlistStatus(): string | null {
+    if (!playlist) return null;
+    if (playlistWait?.kind === 'gap') {
+      const left = Math.max(0, Math.ceil((playlistWait.until - Date.now()) / 1000));
+      return `Gap · song ${numbers[playlistWait.nextIndex] ?? playlistWait.nextIndex + 1} starts in ${left} s`;
+    }
+    if (playlistWait?.kind === 'hold') {
+      const nextCue = cues[playlistWait.nextIndex];
+      return `Break · Play starts ${nextCue?.blank ? 'the next blank' : `song ${numbers[playlistWait.nextIndex]}: ${nextCue?.title ?? ''}`}`;
+    }
+    const cue = cues[currentIndex];
+    const after = cues[currentIndex + 1];
+    if (!cue || !after || media?.ended || media?.state === 'stopped') return null;
+    const t = effectiveTransition(cue, crossfadeAvailable);
+    const what = after.blank ? 'the next blank' : `song ${numbers[currentIndex + 1]}`;
+    if (t.type === 'hold') return `Then a break: stops after this song, Play starts ${what}`;
+    if (t.type === 'gap') return `Then a ${describeTransition(t)}, then ${what}`;
+    const at = t.type === 'crossfade' ? after.startMs : cue.startMs + (cue.file?.durationMs ?? 0);
+    const left = cursor !== null ? formatCueTime(Math.max(0, at - cursor)) : '';
+    return `${t.type === 'crossfade' ? describeTransition(t) : 'Cold start'} into ${what}${left ? ` in ${left}` : ''}`;
+  }
+
   function togglePlay() {
     if (!media) return;
     if (media.state === 'playing') runPlayback(() => mediaAction('pause'));
@@ -1219,6 +1460,9 @@ function CueControlPanel({
                   disabled={!connected}
                   onChange={(e) => chooseSource(e.target.value)}
                   aria-label="Show video source"
+                  // OBS sources added after connecting show up as soon as the list is opened.
+                  onMouseDown={() => void refreshInputs()}
+                  onFocus={() => void refreshInputs()}
                   className={`${FIELD} min-w-[220px] flex-1`}
                 >
                   <option value="">Pick the show video source…</option>
@@ -1240,6 +1484,61 @@ function CueControlPanel({
                   <RefreshCw size={14} />
                 </button>
               </div>
+              {playlist && sourceKind === 'vlc_source' && (
+                <p className="mt-2 text-xs text-amber-400">
+                  A playlist of song files needs a Media Source. A VLC Video Source keeps its own playlist, so pick or
+                  add a Media Source instead.
+                </p>
+              )}
+              {playlist && mode === 'host' && (
+                <div className="mt-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={sourceNameB}
+                      disabled={!connected}
+                      onChange={(e) => chooseSourceB(e.target.value)}
+                      aria-label="Deck B source"
+                      // OBS sources added after connecting show up as soon as the list is opened.
+                      onMouseDown={() => void refreshInputs()}
+                      onFocus={() => void refreshInputs()}
+                      className={`${FIELD} min-w-[220px] flex-1`}
+                    >
+                      <option value="">Deck B: none (one deck, no crossfades)</option>
+                      {sourceBMissing && <option value={sourceNameB}>{sourceNameB} (not found)</option>}
+                      {inputs
+                        .filter((input) => input.kind === 'ffmpeg_source' && input.name !== sourceName)
+                        .map((input) => (
+                          <option key={input.name} value={input.name}>
+                            Deck B: {input.name}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                  <p className="mt-2 mb-0 text-xs text-[#888]">
+                    {crossfadeAvailable
+                      ? 'The two Media Sources take turns: the next song waits on the other one, so songs start without a gap and can crossfade. Put both in every scene that shows the songs, one on top of the other.'
+                      : 'Add a second Media Source as deck B for gapless starts and crossfades. With one deck, crossfades play as cold starts.'}
+                  </p>
+                  {deckProblems.length > 0 && (
+                    <div className="mt-2 rounded-md border border-amber-500/30 bg-amber-500/[0.06] p-2.5 text-xs text-amber-300">
+                      {deckProblems.map((c) => (
+                        <p key={c.deck} className="m-0 mb-1">
+                          Deck {c.deck} ({c.name}): {c.problems.join(' · ')}
+                        </p>
+                      ))}
+                      <button
+                        type="button"
+                        disabled={!connected || fixingDecks}
+                        onClick={() => void runFixDecks()}
+                        className={`${GHOST_BUTTON} mt-1`}
+                      >
+                        {fixingDecks ? <LoaderCircle size={14} className="animate-spin" /> : <Wrench size={14} />}
+                        Fix in OBS
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
               {connected && inputs.length === 0 && (
                 <p className="mt-2 text-xs text-[#888]">
                   No Media Source or VLC Video Source in this scene collection. Add the show video in OBS as a Media
@@ -1277,6 +1576,7 @@ function CueControlPanel({
                   />
                   Switch OBS scenes at cues
                 </label>
+                {!playlist && (
                 <label className="flex cursor-pointer items-center gap-1.5 text-xs text-[#aaa]">
                   <input
                     type="checkbox"
@@ -1289,6 +1589,7 @@ function CueControlPanel({
                   />
                   Jump {LEAD_IN_MS / 1000} s before the song
                 </label>
+                )}
               </div>
             </div>
             {autoScene && (
@@ -1301,8 +1602,44 @@ function CueControlPanel({
                   : "Switching is done by the streamer's panel, so it keeps working if you close this page."}
               </p>
             )}
+            {playlist && (
+              <p className="m-0 mb-2 text-xs text-[#888]">
+                Each song leads into the next as its Into next setting says (song list below).
+                {mode === 'host'
+                  ? drivingPlaylist
+                    ? ' This page starts the songs and runs the fades, so keep it open, ideally as an OBS Custom Browser Dock.'
+                    : ' Another control panel (the OBS dock or another tab) is running the songs. Using a control here takes over.'
+                  : " The streamer's panel starts the songs and runs the fades."}
+              </p>
+            )}
+            {playlistStatus() && (
+              <div className="mb-2 flex flex-wrap items-center gap-2">
+                <p className={`m-0 flex items-center gap-1.5 text-[13px] ${playlistWait ? 'text-amber-300' : 'text-[#aaa]'}`}>
+                  {playlistWait && <Hourglass size={14} />}
+                  {playlistStatus()}
+                </p>
+                {playlistWait && (
+                  <button type="button" onClick={() => runPlayback(() => mediaAction('play'))} className={PRIMARY_BUTTON}>
+                    <Play size={14} />
+                    Start now
+                  </button>
+                )}
+                {playlistWait?.kind === 'gap' && (
+                  <button type="button" onClick={() => runPlayback(() => mediaAction('pause'))} className={GHOST_BUTTON}>
+                    <Pause size={14} />
+                    Hold
+                  </button>
+                )}
+              </div>
+            )}
             <p className="m-0 mb-3 text-[13px] text-[#aaa]">
-              {currentIndex >= 0
+              {media?.ended && currentIndex >= 0
+                ? currentIndex + 1 < cues.length
+                  ? `${cues[currentIndex].blank ? 'Blank' : `Song ${numbers[currentIndex]}`} ended · Play starts ${
+                      cues[currentIndex + 1].blank ? 'the next blank' : `song ${numbers[currentIndex + 1]}: ${cues[currentIndex + 1].title}`
+                    }`
+                  : 'Last song ended'
+                : currentIndex >= 0
                 ? cues[currentIndex].blank
                   ? `Blank${cues[currentIndex].title ? `: ${cues[currentIndex].title}` : ''} · overlays hidden`
                   : `Song ${numbers[currentIndex]} of ${songCount}: ${cues[currentIndex].title}`
@@ -1386,6 +1723,7 @@ function CueControlPanel({
                 : 'Jumps and Stop need a second click to confirm.'}
             </p>
             {playbackError && <p className="mt-2 mb-0 text-xs text-red-400">{playbackError}</p>}
+            {playlistError && <p className="mt-2 mb-0 text-xs text-red-400">{playlistError}</p>}
             {jumpNote && <p className="mt-2 mb-0 text-xs text-amber-400">{jumpNote}</p>}
             {activity && (
               <p className="mt-2 mb-0 truncate text-xs text-[#888]">
@@ -1409,8 +1747,7 @@ function CueControlPanel({
               onDrop={(e) => {
                 e.preventDefault();
                 setDragging(false);
-                const file = e.dataTransfer.files[0];
-                if (file && !readingFile) void readFile(file);
+                readDropped([...e.dataTransfer.files]);
               }}
               className={`flex flex-col items-center gap-2 rounded-lg border border-dashed px-4 py-6 text-center ${
                 dragging ? 'border-white/40 bg-white/[0.04]' : 'border-[#2a2a2a] bg-transparent'
@@ -1424,7 +1761,9 @@ function CueControlPanel({
               ) : (
                 <>
                   <p className="m-0 text-[13px] text-[#aaa]">
-                    Drop a cue sheet, or the show video to use its chapter markers
+                    {mode === 'host'
+                      ? 'Drop a cue sheet, the show video to use its chapter markers, or several song files to play as a playlist'
+                      : 'Drop a cue sheet, or the show video to use its chapter markers'}
                   </p>
                   <div className="flex flex-wrap justify-center gap-2">
                     <button type="button" onClick={() => cueFileRef.current?.click()} className={GHOST_BUTTON}>
@@ -1435,6 +1774,12 @@ function CueControlPanel({
                       <Film size={14} />
                       Video chapters
                     </button>
+                    {mode === 'host' && (
+                      <button type="button" onClick={() => songFilesRef.current?.click()} className={GHOST_BUTTON}>
+                        <ListMusic size={14} />
+                        Song files
+                      </button>
+                    )}
                   </div>
                 </>
               )}
@@ -1455,11 +1800,24 @@ function CueControlPanel({
                   }}
                 />
               ))}
+              <input
+                ref={songFilesRef}
+                type="file"
+                multiple
+                accept={MEDIA_FILE_ACCEPT}
+                className="hidden"
+                onChange={(e) => {
+                  addSongFiles([...(e.target.files ?? [])].filter(isMediaFile));
+                  e.target.value = '';
+                }}
+              />
               <p className="m-0 text-xs text-[#666]">
                 Standard CUE (<code>TRACK</code> / <code>TITLE</code> / <code>PERFORMER</code> /{' '}
                 <code>INDEX 01 mm:ss:ff</code>), one <code>mm:ss Artist - Title</code> per line (<code>mm:ss -</code> for a
                 blank), or an MP4 / MOV /
                 MKV / WebM with chapters. Only the video&apos;s chapter list is read; the file stays on this computer.
+                {mode === 'host' &&
+                  ' Song files (video or audio, one per song) play one after another in the Media Source, in the order you set.'}
               </p>
             </div>
           ) : (
@@ -1499,7 +1857,19 @@ function CueControlPanel({
                   }}
                 />
               )}
-              {viewMode === 'cue' ? (
+              {viewMode === 'cue' && draftIsPlaylist ? (
+                <CuePlaylistEditor
+                  rows={draft.rows}
+                  folder={draft.folder}
+                  reading={readingRows}
+                  scenes={scenes}
+                  scenesKnown={connected}
+                  onChange={(rows) => setDraft((d) => d && { ...d, rows })}
+                  onFolderChange={changeFolder}
+                  crossfadeAvailable={crossfadeAvailable}
+                  onAddFiles={mode === 'host' ? addSongFiles : undefined}
+                />
+              ) : viewMode === 'cue' ? (
                 <CueSheetEditor
                   rows={draft.rows}
                   durationMs={draft.videoDurationMs ?? media?.durationMs ?? null}
@@ -1520,6 +1890,8 @@ function CueControlPanel({
                 {draft.origin === 'live'
                   ? 'Saving updates the overlays immediately.'
                   : 'Using this replaces the current cue sheet, and the overlays switch to it immediately. Artwork URLs and scenes are kept for songs that are still in the list.'}
+                {draftIsPlaylist &&
+                  ' OBS can only check a path when it plays the file, so a wrong folder shows up as an error on that song.'}
               </p>
               <div className="flex flex-wrap gap-2">
                 <button
@@ -1529,7 +1901,7 @@ function CueControlPanel({
                   className={PRIMARY_BUTTON}
                 >
                   <Check size={14} />
-                  {draft.origin === 'live' ? 'Save changes' : 'Use this cue sheet'}
+                  {draft.origin === 'live' ? 'Save changes' : draftIsPlaylist ? 'Use this playlist' : 'Use this cue sheet'}
                 </button>
                 <button type="button" onClick={() => setDraft(null)} className={GHOST_BUTTON}>
                   <X size={14} />
@@ -1674,7 +2046,7 @@ function CueControlPanel({
                       disabled={!canControl}
                       onClick={() => confirm(`jump-${cue.trackNumber}`, () => jumpTo(i))}
                       aria-label={`Jump to ${label}`}
-                      title={leadIn ? `Jump to ${LEAD_IN_MS / 1000} s before this ${cue.blank ? 'blank' : 'song'}` : `Jump to this ${cue.blank ? 'blank' : 'song'}`}
+                      title={leadInMs ? `Jump to ${LEAD_IN_MS / 1000} s before this ${cue.blank ? 'blank' : 'song'}` : `Jump to this ${cue.blank ? 'blank' : 'song'}`}
                       className={armed === `jump-${cue.trackNumber}` ? JUMP_ARMED : JUMP_IDLE}
                     >
                       <Play size={14} />
@@ -1722,6 +2094,17 @@ function CueControlPanel({
                           className="w-full sm:w-[160px] sm:shrink-0"
                           onChange={(scene) => saveScene(cue.trackNumber, scene)}
                         />
+                        {playlist && i < cues.length - 1 && (
+                          <div className="w-full sm:pl-[86px]">
+                            <CueTransitionPicker
+                              value={cue.next ?? DEFAULT_TRANSITION}
+                              onChange={(t) => saveTransition(cue.trackNumber, t)}
+                              label={label}
+                              disabled={!connected || draft !== null}
+                              crossfadeAvailable={crossfadeAvailable}
+                            />
+                          </div>
+                        )}
                       </>
                     ) : (
                       <div className="flex gap-1.5">
@@ -1955,7 +2338,13 @@ function RemoteHelpersSection({
 function LocalCueControl() {
   const [conn, setConn] = useState<ObsConnection>(loadConnection);
   const [renamedScene, setRenamedScene] = useState<SceneRename | null>(null);
-  const obs = useObs(conn, { scenes: true, room: true, subtitles: true, onSceneRenamed: followSceneRename });
+  const obs = useObs(conn, {
+    scenes: true,
+    room: true,
+    subtitles: true,
+    drivePlaylist: true,
+    onSceneRenamed: followSceneRename,
+  });
   const [autoScene, setAutoScene] = useState(() => loadFlag(AUTO_SCENE_STORAGE_KEY, false));
   const changeAutoScene = useCallback((on: boolean) => {
     setAutoScene(on);
@@ -1994,9 +2383,17 @@ function LocalCueControl() {
       onAutoSceneChange={host.changeAutoScene}
       activity={host.activity}
       renamedScene={renamedScene}
+      loadedFile={obs.loadedFile}
+      playlistError={obs.playlistError}
+      playlistWait={obs.playlistWait}
+      drivingPlaylist={obs.drivingPlaylist}
+      checkDecks={obs.checkDecks}
+      fixDecks={obs.fixDecks}
     >
       <RemoteHelpersSection host={host} connected={obs.status === 'connected'} />
       <OverlayUrlsSection conn={conn} />
+      {/* Subtitles follow one video's timeline; a playlist has a file per song. */}
+      {!isPlaylistShow(obs.show) && (
       <CueSubtitlesSection
         conn={conn}
         connected={obs.status === 'connected'}
@@ -2005,6 +2402,7 @@ function LocalCueControl() {
         subtitles={obs.subtitles}
         saveSubtitles={obs.saveSubtitles}
       />
+      )}
     </CueControlPanel>
   );
 }
@@ -2115,7 +2513,7 @@ function RemoteCueSession({
           </p>
         </section>
       ) : (
-        connected && (
+        connected && !isPlaylistShow(source.show) && (
           <CueSubtitlesSection
             connected={connected}
             sourceName={source.show?.sourceName ?? ''}

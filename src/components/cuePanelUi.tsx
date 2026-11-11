@@ -59,3 +59,52 @@ export function CopyField({ label, value }: { readonly label: string; readonly v
     </div>
   );
 }
+
+/**
+ * OBS scene for one cue. A saved scene OBS no longer has stays selectable, flagged
+ * "(not found)" once the scene list is known, so it isn't dropped silently.
+ */
+export function SceneSelect({
+  value,
+  scenes,
+  scenesKnown,
+  disabled,
+  label,
+  className,
+  onChange,
+}: {
+  readonly value: string | null;
+  readonly scenes: string[];
+  /** False while disconnected, when an empty list doesn't mean the scene is gone. */
+  readonly scenesKnown: boolean;
+  readonly disabled: boolean;
+  readonly label: string;
+  /** Layout only (width, grid placement). */
+  readonly className: string;
+  readonly onChange: (scene: string | null) => void;
+}) {
+  const unlisted = value !== null && !scenes.includes(value);
+  return (
+    <select
+      value={value ?? ''}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value || null)}
+      aria-label={label}
+      title={value ?? 'No scene change'}
+      className={`${FIELD} ${className}`}
+    >
+      <option value="">No scene change</option>
+      {unlisted && (
+        <option value={value}>
+          {value}
+          {scenesKnown ? ' (not found)' : ''}
+        </option>
+      )}
+      {scenes.map((scene) => (
+        <option key={scene} value={scene}>
+          {scene}
+        </option>
+      ))}
+    </select>
+  );
+}
