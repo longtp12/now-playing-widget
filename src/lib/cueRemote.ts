@@ -167,7 +167,7 @@ export function describeCommand(cmd: RemoteCommandBody, show: CueShow | null): s
     case 'nudge':
       return `${cmd.offsetMs < 0 ? 'Back' : 'Forward'} ${Math.round(Math.abs(cmd.offsetMs) / 1000)} s`;
     case 'saveShow':
-      return 'Saved the cue sheet';
+      return cmd.show.kind === 'playlist' ? 'Saved the playlist' : 'Saved the cue sheet';
     case 'setAutoScene':
       return cmd.on ? 'Turned scene switching on' : 'Turned scene switching off';
     case 'listInputs':

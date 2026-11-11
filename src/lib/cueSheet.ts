@@ -1,4 +1,4 @@
-import type { Cue, CuePlayer, CueShow } from '../types/cue';
+import type { Cue, CueFile, CuePlayer, CueShow, CueShowKind, CueTransition } from '../types/cue';
 import type { SetlistSong } from '../types/upnext';
 import { songKey } from './rediscoverIO';
 
@@ -16,6 +16,8 @@ export interface ParsedCueSheet {
   /** Lineup from `REM PLAYER` lines; empty when the file has none. */
   players: CuePlayer[];
   errors: CueParseError[];
+  /** `playlist` when every track names a song file (`REM FILE` + `REM DURATION`). */
+  kind: CueShowKind;
 }
 
 /** Roles offered in the lineup editor; any other role can be typed in. */
@@ -27,6 +29,7 @@ export const OFF_ROLE = 'Off';
 const MAX_PLAYERS = 30;
 const MAX_PLAYER_NAME = 40;
 const MAX_ROLE = 60;
+const MAX_PATH = 1024;
 
 /** Role suggestions: the presets first, then every other role already in `roleSets`. */
 export function collectRoleOptions(roleSets: Iterable<Record<string, string>>): string[] {
@@ -96,6 +99,15 @@ const PLAYER_REM = /^REM\s+PLAYER\s+(.+)$/i;
 /** `REM ROLE "Player" "Role"` inside a TRACK sets that player's role for the song. */
 const ROLE_REM = /^REM\s+ROLE\s+"([^"]*)"\s+(.+)$/i;
 
+/** `REM FILE "path"` inside a TRACK: the song file a playlist show plays for it. */
+const FILE_REM = /^REM\s+FILE\s+(.+)$/i;
+
+/** `REM DURATION ms` inside a TRACK: the length of its song file. */
+const DURATION_REM = /^REM\s+DURATION\s+(\d+)$/i;
+
+/** `REM TRANSITION "crossfade 4000"` (or cold / gap 5000 / hold) inside a TRACK: how it leads into the next. */
+const TRANSITION_REM = /^REM\s+TRANSITION\s+(.+)$/i;
+
 function unquote(value: string): string {
   const trimmed = value.trim();
   return trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')
@@ -112,6 +124,8 @@ interface DraftCue {
   scene?: string | null;
   blank?: boolean;
   roles?: Record<string, string>;
+  file?: CueFile;
+  next?: CueTransition;
 }
 
 /** Sorts by start time, drops (and reports) cues that share a start time, and numbers from 1. */
@@ -141,6 +155,8 @@ function finalize(drafts: DraftCue[], album: string, errors: CueParseError[], li
     scene: d.scene ?? null,
     blank: d.blank ?? false,
     roles: d.roles ?? {},
+    ...(d.file ? { file: d.file } : {}),
+    ...(d.next ? { next: d.next } : {}),
   }));
 }
 
@@ -172,6 +188,9 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
     scene: string | null;
     blank: boolean;
     roles: Record<string, string>;
+    filePath: string | null;
+    fileDurationMs: number | null;
+    next: CueTransition | null;
     index00: number | null;
     index01: number | null;
   } | null = null;
@@ -191,6 +210,10 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
         scene: track.scene,
         blank: track.blank,
         roles: track.roles,
+        ...(track.filePath && track.fileDurationMs
+          ? { file: { path: track.filePath, durationMs: track.fileDurationMs } }
+          : {}),
+        ...(track.next ? { next: track.next } : {}),
       });
     }
     track = null;
@@ -214,6 +237,21 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
       track.blank = true;
       return;
     }
+    const fileMatch = FILE_REM.exec(line);
+    if (fileMatch && track && unquote(fileMatch[1])) {
+      track.filePath = unquote(fileMatch[1]);
+      return;
+    }
+    const transitionMatch = TRANSITION_REM.exec(line);
+    if (transitionMatch && track) {
+      track.next = parseTransition(unquote(transitionMatch[1]));
+      return;
+    }
+    const durationMatch = DURATION_REM.exec(line);
+    if (durationMatch && track && Number(durationMatch[1]) > 0) {
+      track.fileDurationMs = Number(durationMatch[1]);
+      return;
+    }
     const playerMatch = PLAYER_REM.exec(line);
     if (playerMatch && !track) {
       playerNamed(unquote(playerMatch[1]));
@@ -231,7 +269,21 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
     const trackMatch = /^TRACK\s+(\d+)(\s+\S+)?$/i.exec(line);
     if (trackMatch) {
       closeTrack();
-      track = { line: lineNo, number: trackMatch[1], title: '', performer: '', artUrl: null, scene: null, blank: false, roles: {}, index00: null, index01: null };
+      track = {
+        line: lineNo,
+        number: trackMatch[1],
+        title: '',
+        performer: '',
+        artUrl: null,
+        scene: null,
+        blank: false,
+        roles: {},
+        filePath: null,
+        fileDurationMs: null,
+        next: null,
+        index00: null,
+        index01: null,
+      };
       return;
     }
 
@@ -271,7 +323,10 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
   });
   closeTrack();
 
-  return { name: showTitle, cues: finalize(drafts, showTitle, errors, lines), players, errors };
+  const cues = finalize(drafts, showTitle, errors, lines);
+  const kind: CueShowKind = cues.length > 0 && cues.every((c) => c.file) ? 'playlist' : 'video';
+  // A playlist's times come from its order and file lengths, whatever INDEX said.
+  return { name: showTitle, cues: kind === 'playlist' ? withPlaylistTimes(cues) : cues, players, errors, kind };
 }
 
 /** `[h:]mm:ss[.fff]` → ms, or null when it isn't a valid time. */
@@ -328,7 +383,7 @@ function parseSimpleLines(lines: string[]): ParsedCueSheet {
     drafts.push({ line: lineNo, startMs, ...parseCueLabel(match[2] ?? '') });
   });
 
-  return { name: '', cues: finalize(drafts, '', errors, lines), players: [], errors };
+  return { name: '', cues: finalize(drafts, '', errors, lines), players: [], errors, kind: 'video' };
 }
 
 /**
@@ -353,8 +408,9 @@ function cueNameField(value: string): string {
 
 /**
  * Writes cues as a standard cue sheet that `parseCueSheet` reads back unchanged,
- * artwork, scenes, blanks and the lineup included (as `REM ARTWORK` / `REM SCENE` / `REM BLANK` /
- * `REM PLAYER` / `REM ROLE`). Times are rounded to CUE frames (1/75 s).
+ * artwork, scenes, blanks, the lineup and a playlist's song files included (as `REM ARTWORK` /
+ * `REM SCENE` / `REM BLANK` / `REM PLAYER` / `REM ROLE` / `REM FILE` + `REM DURATION`).
+ * Times are rounded to CUE frames (1/75 s).
  */
 export function formatCueSheet(name: string, cues: Cue[], players: ReadonlyArray<CuePlayer> = []): string {
   const lines = ['REM Cue sheet exported from the Now Playing widget (cue mode)'];
@@ -374,6 +430,11 @@ export function formatCueSheet(name: string, cues: Cue[], players: ReadonlyArray
     for (const p of players) {
       const role = cue.roles[p.id];
       if (role) lines.push(`    REM ROLE ${cueNameField(p.name)} ${cueField(role)}`);
+    }
+    if (cue.file) {
+      lines.push(`    REM FILE ${cueField(cue.file.path)}`);
+      lines.push(`    REM DURATION ${Math.round(cue.file.durationMs)}`);
+      if (cue.next) lines.push(`    REM TRANSITION ${cueField(formatTransition(cue.next))}`);
     }
     lines.push(`    INDEX 01 ${time}`);
   });
@@ -515,6 +576,13 @@ export interface CueDraftRow {
   blank: boolean;
   /** Player id → role as typed. */
   roles: Record<string, string>;
+  /**
+   * Playlist rows: the song file. `durationMs` is null while the file is still being read,
+   * or when its length couldn't be read.
+   */
+  file?: { path: string; durationMs: number | null };
+  /** Playlist rows: how this song leads into the next. */
+  next?: CueTransition;
 }
 
 let nextDraftRowId = 0;
@@ -545,6 +613,8 @@ export function cuesToDraftRows(cues: Cue[]): CueDraftRow[] {
       scene: cue.scene,
       blank: cue.blank,
       roles: cue.roles,
+      ...(cue.file ? { file: { ...cue.file } } : {}),
+      ...(cue.next ? { next: { ...cue.next } } : {}),
     }),
   );
 }
@@ -640,10 +710,16 @@ export function toCueShow(value: unknown): CueShow | null {
     if (players.some((p) => p.id === raw.id)) continue;
     players.push({ id: raw.id, name: raw.name.slice(0, MAX_PLAYER_NAME) });
   }
+  const kind: CueShowKind = value.kind === 'playlist' ? 'playlist' : 'video';
+  // Shows saved before per-song transitions had one switch: off meant wait after every song.
+  const legacyNext: CueTransition = value.autoAdvance === false ? { type: 'hold', ms: 0 } : { type: 'cold', ms: 0 };
   const cues: Cue[] = [];
   for (const raw of value.cues) {
     const blank = isRecord(raw) && raw.blank === true;
     if (!isRecord(raw) || typeof raw.startMs !== 'number' || (typeof raw.title !== 'string' && !blank)) continue;
+    const file = toCueFile(raw.file);
+    // A playlist cue can't play without its file.
+    if (kind === 'playlist' && !file) continue;
     cues.push({
       trackNumber: cues.length + 1,
       startMs: raw.startMs,
@@ -654,14 +730,30 @@ export function toCueShow(value: unknown): CueShow | null {
       scene: typeof raw.scene === 'string' && raw.scene ? raw.scene : null,
       blank,
       roles: toRoles(raw.roles, players),
+      ...(kind === 'playlist' && file ? { file, next: toCueTransition(raw.next) ?? legacyNext } : {}),
     });
   }
-  return {
+  const sourceNameB = kind === 'playlist' && typeof value.sourceNameB === 'string' ? value.sourceNameB : '';
+  const show: CueShow = {
     name: typeof value.name === 'string' ? value.name : '',
     sourceName: typeof value.sourceName === 'string' ? value.sourceName : '',
-    cues,
+    // The stored times are only a cache: re-derive them so a stale value can't desync the overlays.
+    cues: kind === 'playlist' ? withPlaylistTimes(cues, Boolean(sourceNameB)) : cues,
     players,
   };
+  if (kind === 'playlist') {
+    show.kind = 'playlist';
+    if (typeof value.folder === 'string' && value.folder) show.folder = value.folder.slice(0, MAX_PATH);
+    if (sourceNameB) show.sourceNameB = sourceNameB;
+  }
+  return show;
+}
+
+function toCueFile(value: unknown): CueFile | null {
+  if (!isRecord(value) || typeof value.path !== 'string' || !value.path.trim()) return null;
+  const durationMs = value.durationMs;
+  if (typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs <= 0) return null;
+  return { path: value.path.slice(0, MAX_PATH), durationMs: Math.round(durationMs) };
 }
 
 // ── OBS connection settings in the URL fragment ──────────────────────────────
@@ -702,4 +794,184 @@ export function buildOverlayUrl(origin: string, path: string, conn: ObsConnectio
   if (conn.password) fragment.set('obsPassword', conn.password);
   const hash = fragment.toString();
   return `${origin}${path}${query ? `?${query}` : ''}${hash ? `#${hash}` : ''}`;
+}
+
+// ── Playlist shows: one song file per cue ────────────────────────────────────
+
+export function isPlaylistShow(show: Pick<CueShow, 'kind'> | null | undefined): boolean {
+  return show?.kind === 'playlist';
+}
+
+/**
+ * Numbers playlist cues from 1 and lays the files out back to back as one virtual show
+ * video, so everything that works on start times (current cue, Up Next, jumps, scene
+ * switching) works unchanged. A crossfade overlaps the next song with the end of this one
+ * (only with two decks: `crossfades`); cold starts, gaps and holds don't move the times,
+ * because their waits happen outside the timeline.
+ */
+export function withPlaylistTimes(cues: Cue[], crossfades = true): Cue[] {
+  let at = 0;
+  return cues.map((cue, i) => {
+    const timed = { ...cue, trackNumber: i + 1, startMs: at };
+    at += (cue.file?.durationMs ?? 0) - (crossfades ? crossfadeOverlapMs(cue, cues[i + 1]) : 0);
+    return timed;
+  });
+}
+
+// ── Transitions between playlist songs ───────────────────────────────────────
+
+export const MIN_CROSSFADE_MS = 500;
+export const MAX_CROSSFADE_MS = 15_000;
+export const MAX_GAP_MS = 600_000;
+/** What a new playlist row gets when there's no row above it to copy. */
+export const DEFAULT_TRANSITION: CueTransition = { type: 'crossfade', ms: 4_000 };
+
+/** Validates a stored transition, clamping its length into range. Null when unreadable. */
+export function toCueTransition(value: unknown): CueTransition | null {
+  if (!isRecord(value)) return null;
+  const ms = typeof value.ms === 'number' && Number.isFinite(value.ms) ? Math.round(value.ms) : 0;
+  switch (value.type) {
+    case 'crossfade':
+      return { type: 'crossfade', ms: Math.min(Math.max(ms, MIN_CROSSFADE_MS), MAX_CROSSFADE_MS) };
+    case 'gap':
+      return { type: 'gap', ms: Math.min(Math.max(ms, 0), MAX_GAP_MS) };
+    case 'cold':
+    case 'hold':
+      return { type: value.type, ms: 0 };
+    default:
+      return null;
+  }
+}
+
+/** `crossfade 4000`, `gap 5000`, `cold`, `hold`: the `REM TRANSITION` text. */
+export function formatTransition(t: CueTransition): string {
+  return t.type === 'crossfade' || t.type === 'gap' ? `${t.type} ${t.ms}` : t.type;
+}
+
+function parseTransition(text: string): CueTransition | null {
+  const [type, ms] = text.trim().toLowerCase().split(/\s+/);
+  return toCueTransition({ type, ms: Number(ms) });
+}
+
+/** Short label for a transition chip: "4 s fade", "cold", "5 s gap", "break". */
+export function describeTransition(t: CueTransition): string {
+  const seconds = `${Number((t.ms / 1000).toFixed(1))} s`;
+  switch (t.type) {
+    case 'crossfade':
+      return `${seconds} fade`;
+    case 'gap':
+      return `${seconds} gap`;
+    case 'cold':
+      return 'cold start';
+    case 'hold':
+      return 'break';
+  }
+}
+
+/**
+ * How long `cue` and the song after it play at once: its crossfade, at most half of the
+ * shorter file so a fade never swallows a whole song. 0 for any other transition.
+ */
+export function crossfadeOverlapMs(cue: Cue, after: Cue | undefined): number {
+  if (!after || cue.next?.type !== 'crossfade' || !cue.file || !after.file) return 0;
+  return Math.max(0, Math.min(cue.next.ms, cue.file.durationMs / 2, after.file.durationMs / 2));
+}
+
+/** Length of the whole playlist. */
+export function playlistDurationMs(cues: ReadonlyArray<Cue>): number {
+  const last = cues.at(-1);
+  return last ? last.startMs + (last.file?.durationMs ?? 0) : 0;
+}
+
+/** Which file holds `ms` on the playlist's timeline, and where in it. Null for an empty playlist. */
+export function playlistPosition(cues: Cue[], ms: number): { index: number; offsetMs: number } | null {
+  if (cues.length === 0) return null;
+  const index = Math.max(0, currentCueIndex(cues, ms));
+  const length = cues[index].file?.durationMs ?? 0;
+  return { index, offsetMs: Math.min(Math.max(0, ms - cues[index].startMs), Math.max(0, length - 1)) };
+}
+
+/** Comparable form of a path: forward slashes, and case-folded for Windows drive paths. */
+function normalizePath(path: string): string {
+  const slashed = path.trim().replaceAll('\\', '/');
+  return /^[a-z]:\//i.test(slashed) ? slashed.toLowerCase() : slashed;
+}
+
+/** A full path OBS can open: `/…` on macOS / Linux, `C:\…` or `\\server\…` on Windows. */
+export function isAbsolutePath(path: string): boolean {
+  const trimmed = path.trim();
+  return trimmed.startsWith('/') || /^[a-z]:[\\/]/i.test(trimmed) || trimmed.startsWith('\\\\');
+}
+
+export function samePath(a: string, b: string): boolean {
+  return normalizePath(a) === normalizePath(b);
+}
+
+/**
+ * The cue whose file OBS has loaded, or -1. A file can be in the playlist twice, so
+ * `hint` (the cue last loaded) wins when it matches.
+ */
+export function cueIndexForPath(cues: ReadonlyArray<Cue>, path: string | null, hint = -1): number {
+  if (!path) return -1;
+  if (hint >= 0 && cues[hint]?.file && samePath(cues[hint].file.path, path)) return hint;
+  return cues.findIndex((c) => c.file && samePath(c.file.path, path));
+}
+
+function isWindowsPath(path: string): boolean {
+  return /^[a-z]:[\\/]/i.test(path) || path.startsWith('\\\\') || (path.includes('\\') && !path.includes('/'));
+}
+
+/** `folder` + `name`, with the folder's own separator. */
+export function joinPath(folder: string, name: string): string {
+  const trimmed = folder.trim();
+  if (!trimmed) return name;
+  const sep = isWindowsPath(trimmed) ? '\\' : '/';
+  return /[\\/]$/.test(trimmed) ? `${trimmed}${name}` : `${trimmed}${sep}${name}`;
+}
+
+/** The folder part of a path ('' when there is none). */
+export function dirname(path: string): string {
+  const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  return cut > 0 ? path.slice(0, cut) : '';
+}
+
+/** The file name part of a path. */
+export function basename(path: string): string {
+  return path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
+}
+
+/**
+ * Turns playlist editor rows into cues in row order, timed by `withPlaylistTimes`.
+ * Rows that can't be saved are listed in `problems` (row id → reason).
+ */
+export function playlistRowsToCues(
+  rows: CueDraftRow[],
+  players: ReadonlyArray<CuePlayer> = [],
+  crossfades = true,
+): { cues: Cue[]; problems: Map<string, string> } {
+  const problems = new Map<string, string>();
+  const cues: Cue[] = [];
+  for (const row of rows) {
+    const path = row.file?.path.trim() ?? '';
+    const durationMs = row.file?.durationMs ?? null;
+    if (!path) problems.set(row.id, 'Enter the file path');
+    else if (!isAbsolutePath(path)) problems.set(row.id, 'OBS needs the full path: enter the folder above');
+    else if (durationMs === null) problems.set(row.id, "This file's length is unknown: drop the file again");
+    else if (!row.blank && !row.title.trim()) problems.set(row.id, 'Enter a title');
+    if (!path || durationMs === null) continue;
+    cues.push({
+      trackNumber: cues.length + 1,
+      startMs: 0,
+      title: row.title.trim(),
+      artist: row.blank ? '' : row.artist.trim(),
+      album: row.album,
+      artUrl: row.blank ? null : row.artUrl,
+      scene: row.scene,
+      blank: row.blank,
+      roles: cleanRoles(row.roles, players),
+      file: { path, durationMs },
+      next: toCueTransition(row.next) ?? DEFAULT_TRANSITION,
+    });
+  }
+  return { cues: withPlaylistTimes(cues, crossfades), problems };
 }

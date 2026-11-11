@@ -22,7 +22,39 @@ export interface Cue {
    * entry has no role set. Control panel only; the overlays don't show it.
    */
   roles: Record<string, string>;
+  /**
+   * Playlist shows only: the song file OBS plays for this cue. `startMs` is then derived
+   * from the order and the durations (`withPlaylistTimes`), never set by hand.
+   */
+  file?: CueFile;
+  /** Playlist shows: how this song leads into the next one. Ignored on the last cue. */
+  next?: CueTransition;
 }
+
+/**
+ * How a playlist song leads into the next: `crossfade` blends the two over `ms`, `cold`
+ * starts the next right at the end, `gap` waits `ms` of silence first, and `hold` waits
+ * for Play (a mid-set break). `ms` is 0 for cold and hold.
+ */
+export type CueTransitionType = 'crossfade' | 'cold' | 'gap' | 'hold';
+
+export interface CueTransition {
+  type: CueTransitionType;
+  ms: number;
+}
+
+/** One song file in a playlist show. */
+export interface CueFile {
+  /** Absolute path on the streamer's computer, as OBS's Media Source `local_file` wants it. */
+  path: string;
+  durationMs: number;
+}
+
+/**
+ * `video`: one show video, cues are start times in it. `playlist`: one file per cue, played
+ * one after another in the same Media Source, as if they were one long video.
+ */
+export type CueShowKind = 'video' | 'playlist';
 
 /** A band member with a column in the cue sheet's lineup. */
 export interface CuePlayer {
@@ -42,4 +74,14 @@ export interface CueShow {
   cues: Cue[];
   /** Lineup columns, in order. */
   players: CuePlayer[];
+  /** Missing on shows stored before playlists existed, which are all `video`. */
+  kind?: CueShowKind;
+  /** Playlist shows: the folder the files were last added from, to prefill the next add. */
+  folder?: string;
+  /**
+   * Playlist shows: the second Media Source ("deck B"). The two decks take turns, so the
+   * next song is always preloaded and can crossfade in. Without it, one deck plays
+   * everything and crossfades act as cold starts.
+   */
+  sourceNameB?: string;
 }

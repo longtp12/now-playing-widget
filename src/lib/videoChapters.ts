@@ -21,13 +21,40 @@ const CHAPTER_KEY = /^_(\d+)_(\d{2})_(\d{2})_(\d{3})$/;
 /** Matroska chapter names carry their language, e.g. `en:Opening Song`. */
 const LANGUAGE_PREFIX = /^(?:[a-z]{2,3}(?:-[A-Za-z0-9]+)?)?:/;
 
+/** Song files a playlist show can play: anything an OBS Media Source opens. */
+export const MEDIA_FILE_ACCEPT = `${VIDEO_FILE_ACCEPT},audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus`;
+
+export function isAudioFile(file: File): boolean {
+  return file.type.startsWith('audio/') || /\.(mp3|m4a|aac|wav|flac|ogg|opus)$/i.test(file.name);
+}
+
+export function isMediaFile(file: File): boolean {
+  return isVideoFile(file) || isAudioFile(file);
+}
+
+export interface MediaInfo extends VideoChapters {
+  /** Tags from the file, '' when it has none. */
+  title: string;
+  artist: string;
+  album: string;
+}
+
+function tag(track: Record<string, unknown> | undefined, ...keys: string[]): string {
+  for (const key of keys) {
+    const value = track?.[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return '';
+}
+
 /**
- * Reads a video's chapter markers (MP4 / MOV / MKV / WebM) without decoding it.
- * MediaInfo pulls only the byte ranges it needs through `File.slice`, so even a
- * multi-GB file is read in about a second and never leaves the computer. The
- * WebAssembly build is loaded on first use, so it stays out of the overlay pages.
+ * Reads a media file's length, chapter markers (MP4 / MOV / MKV / WebM) and title /
+ * artist / album tags without decoding it. MediaInfo pulls only the byte ranges it needs
+ * through `File.slice`, so even a multi-GB file is read in about a second and never
+ * leaves the computer. The WebAssembly build is loaded on first use, so it stays out of
+ * the overlay pages.
  */
-export async function readVideoChapters(file: File): Promise<VideoChapters> {
+export async function readMediaInfo(file: File): Promise<MediaInfo> {
   const { default: mediaInfoFactory } = await import('mediainfo.js');
   const mediaInfo = await mediaInfoFactory({ format: 'object', locateFile: () => wasmUrl });
   try {
@@ -39,6 +66,7 @@ export async function readVideoChapters(file: File): Promise<VideoChapters> {
 
     const general = tracks.find((t) => t['@type'] === 'General');
     const seconds = general && 'Duration' in general ? Number(general.Duration) : NaN;
+    const tags = general as unknown as Record<string, unknown> | undefined;
 
     const menu = tracks.find((t) => t['@type'] === 'Menu' && t.extra);
     const chapters: VideoChapter[] = [];
@@ -50,8 +78,20 @@ export async function readVideoChapters(file: File): Promise<VideoChapters> {
     }
     chapters.sort((a, b) => a.startMs - b.startMs);
 
-    return { durationMs: Number.isFinite(seconds) ? Math.round(seconds * 1000) : null, chapters };
+    return {
+      durationMs: Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : null,
+      chapters,
+      title: tag(tags, 'Title', 'Track'),
+      artist: tag(tags, 'Performer', 'Artist', 'Album_Performer'),
+      album: tag(tags, 'Album'),
+    };
   } finally {
     mediaInfo.close();
   }
+}
+
+/** A video's length and chapter markers (see `readMediaInfo`). */
+export async function readVideoChapters(file: File): Promise<VideoChapters> {
+  const { durationMs, chapters } = await readMediaInfo(file);
+  return { durationMs, chapters };
 }
