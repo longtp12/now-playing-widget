@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import OBSWebSocket, { OBSWebSocketError, type OBSRequestTypes } from 'obs-websocket-js';
-import { toCueShow, type ObsConnection } from '../lib/cueSheet';
+import { isPlaylistShow, toCueShow, type ObsConnection } from '../lib/cueSheet';
+import type { DeckCheck } from '../lib/playlistDecks';
+import { usePlaylistDecks, type PlaylistWait } from './usePlaylistDecks';
 import { toCueRoom, type CueRoom } from '../lib/cueRemote';
 import { toCueSubtitles } from '../lib/subtitles';
 import type { CueShow } from '../types/cue';
@@ -49,6 +51,14 @@ export interface MediaStatus {
   cursorMs: number;
   durationMs: number | null;
   at: number;
+  /**
+   * Playlist shows: where the live deck's song stops on the timeline (its file's end, or
+   * the next song's start). The cursor never ticks past it, so the overlays don't run into
+   * the next song before the deck switch.
+   */
+  limitMs?: number;
+  /** Playlist shows: the live song played to its end and the next one hasn't started. */
+  ended?: boolean;
 }
 
 export interface MediaInput {
@@ -69,6 +79,11 @@ export interface UseObsOptions {
   mediaPollMs?: number;
   /** Only re-baseline the cursor when OBS disagrees with our extrapolation by more than this (default 300 ms). */
   driftMs?: number;
+  /**
+   * Playlist shows: let this page drive the decks (preload, transitions, jumps), when it
+   * holds the fader lock. Only the streamer's control panel sets this; overlays only follow.
+   */
+  drivePlaylist?: boolean;
 }
 
 export interface UseObsResult {
@@ -109,6 +124,18 @@ export interface UseObsResult {
   subtitles: CueSubtitles | null;
   /** Stores (or with null, deletes) the subtitles and tells every open subtitle overlay. */
   saveSubtitles: (subtitles: CueSubtitles | null) => Promise<void>;
+  /** Playlist shows: the file on the live deck, or null. */
+  loadedFile: string | null;
+  /** Playlist shows: why the last automatic step (preload, transition) failed, or null. */
+  playlistError: string | null;
+  /** Playlist shows: a gap counting down or a break waiting for Play, on the driving panel. */
+  playlistWait: PlaylistWait | null;
+  /** Playlist shows: this page drives the decks right now. */
+  drivingPlaylist: boolean;
+  /** Playlist shows: checks both decks' Media Source settings and fade filter. */
+  checkDecks: () => Promise<DeckCheck[]>;
+  /** Playlist shows: applies the deck settings and adds the fade filters. */
+  fixDecks: () => Promise<void>;
 }
 
 /** What the cue control panel needs, whether it talks to OBS itself or through the streamer's panel. */
@@ -132,7 +159,8 @@ export type CueSource = Pick<
 
 /** Where the cursor is now, given the last baseline. */
 export function mediaCursorNow(media: MediaStatus, now: number = Date.now()): number {
-  return media.state === 'playing' ? media.cursorMs + (now - media.at) : media.cursorMs;
+  const cursor = media.state === 'playing' ? media.cursorMs + (now - media.at) : media.cursorMs;
+  return media.limitMs === undefined ? cursor : Math.min(cursor, media.limitMs);
 }
 
 function toMediaState(obsState: string): MediaState {
@@ -171,6 +199,7 @@ export function useObs(
     subtitles: trackSubtitles = false,
     mediaPollMs = MEDIA_POLL_MS,
     driftMs = DRIFT_MS,
+    drivePlaylist = false,
   }: UseObsOptions = {},
 ): UseObsResult {
   const obsRef = useRef<OBSWebSocket | null>(null);
@@ -281,7 +310,9 @@ export function useObs(
   }, [port, password, trackRoom, trackSubtitles]);
 
   // ── Media cursor polling ───────────────────────────────────────────────────
-  const sourceName = show?.sourceName ?? '';
+  // Playlist shows have their own, per-deck polling (usePlaylistDecks).
+  const isPlaylist = isPlaylistShow(show);
+  const sourceName = isPlaylist ? '' : (show?.sourceName ?? '');
   useEffect(() => {
     function update(next: MediaStatus | null) {
       mediaRef.current = next;
@@ -474,6 +505,17 @@ export function useObs(
       .filter((input) => MEDIA_INPUT_KINDS.has(input.kind));
   }, []);
 
+  // ── Playlist decks ─────────────────────────────────────────────────────────
+  const decks = usePlaylistDecks({
+    obsRef,
+    status,
+    show,
+    drive: drivePlaylist,
+    pollMs: mediaPollMs,
+    driftMs,
+    saveShow,
+  });
+
   // ── Playback control ───────────────────────────────────────────────────────
   const sourceNameRef = useRef(sourceName);
   useEffect(() => {
@@ -487,7 +529,7 @@ export function useObs(
     return { obs, inputName };
   }, []);
 
-  const mediaAction = useCallback(
+  const singleMediaAction = useCallback(
     async (action: MediaAction) => {
       const { obs, inputName } = connectedSource();
       await obs.call('TriggerMediaInputAction', { inputName, mediaAction: MEDIA_ACTIONS[action] });
@@ -496,7 +538,7 @@ export function useObs(
     [connectedSource],
   );
 
-  const seekMedia = useCallback(
+  const singleSeekMedia = useCallback(
     async (ms: number) => {
       const { obs, inputName } = connectedSource();
       const { mediaState } = await obs.call('GetMediaInputStatus', { inputName });
@@ -517,7 +559,7 @@ export function useObs(
     [connectedSource],
   );
 
-  const nudgeMedia = useCallback(
+  const singleNudgeMedia = useCallback(
     async (offsetMs: number) => {
       const { obs, inputName } = connectedSource();
       await obs.call('OffsetMediaInputCursor', { inputName, mediaCursorOffset: Math.round(offsetMs) });
@@ -526,11 +568,15 @@ export function useObs(
     [connectedSource],
   );
 
+  const mediaAction = decks.active ? decks.mediaAction : singleMediaAction;
+  const seekMedia = decks.active ? decks.seekMedia : singleSeekMedia;
+  const nudgeMedia = decks.active ? decks.nudgeMedia : singleNudgeMedia;
+
   return {
     status,
     error,
-    mediaError,
-    media,
+    mediaError: decks.active ? decks.mediaError : mediaError,
+    media: decks.active ? decks.media : media,
     show,
     showLoaded,
     saveShow,
@@ -546,5 +592,11 @@ export function useObs(
     saveRoom,
     subtitles,
     saveSubtitles,
+    loadedFile: decks.loadedFile,
+    playlistError: decks.error,
+    playlistWait: decks.wait,
+    drivingPlaylist: decks.driving,
+    checkDecks: decks.checkDecks,
+    fixDecks: decks.fixDecks,
   };
 }

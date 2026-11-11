@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase, supabaseConfigured } from '../lib/supabaseClient';
-import { toCueShow } from '../lib/cueSheet';
+import { isPlaylistShow, samePath, toCueShow, withPlaylistTimes } from '../lib/cueSheet';
 import { toCueSubtitles, toSubtitleStyle } from '../lib/subtitles';
 import { decodeTransfer, encodeTransfer, hashString, TransferAssembler } from '../lib/cueRemoteTransfer';
 import {
@@ -27,6 +27,7 @@ import {
   type RemoteState,
   type SubtitlesMeta,
 } from '../lib/cueRemote';
+import type { CueShow } from '../types/cue';
 import type { CueSubtitles } from '../types/subtitles';
 import type { CueSource, UseObsResult } from './useObs';
 
@@ -76,6 +77,30 @@ function validateRemoteSubtitles(value: unknown): CueSubtitles {
     throw new Error('Subtitle track ids must be short and unique');
   }
   return parsed;
+}
+
+/**
+ * A helper's playlist, checked against the one in OBS. A helper can reorder, retitle or
+ * drop the streamer's song files and change how songs lead into each other, but can't
+ * add a path: their browser can't see the streamer's disk, and it would let them make
+ * OBS open any file. Lengths, the folder and deck B stay the streamer's, so a helper
+ * can't skew the timeline.
+ */
+function withHostFiles(next: CueShow, current: CueShow | null): CueShow {
+  if (!current || !isPlaylistShow(current)) throw new Error('Only the streamer can set up song files');
+  const known = current.cues.flatMap((c) => (c.file ? [c.file] : []));
+  const cues = next.cues.map((cue) => {
+    const file = cue.file && known.find((f) => samePath(f.path, cue.file?.path ?? ''));
+    if (!file) throw new Error(`"${cue.title || 'A song'}" points at a file that isn't in the streamer's playlist`);
+    return { ...cue, file: { ...file } };
+  });
+  const show: CueShow = { ...next, cues: withPlaylistTimes(cues, Boolean(current.sourceNameB)) };
+  if (current.folder) show.folder = current.folder;
+  else delete show.folder;
+  // Deck B is the streamer's choice, like the files.
+  if (current.sourceNameB) show.sourceNameB = current.sourceNameB;
+  else delete show.sourceNameB;
+  return show;
 }
 
 /**
@@ -171,7 +196,8 @@ export function useCueRoomHost({
               throw new Error(`OBS has no media source called "${parsed.sourceName}"`);
             }
           }
-          show = parsed;
+          if (isPlaylistShow(parsed)) show = withHostFiles(parsed, o.show);
+          else show = parsed;
         }
         await o.saveShow(show);
         break;
