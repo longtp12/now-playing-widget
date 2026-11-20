@@ -40,18 +40,14 @@ export function CueTransitionPicker({
   onChange,
   label,
   disabled = false,
-  crossfadeAvailable,
 }: {
   readonly value: CueTransition;
   readonly onChange: (next: CueTransition) => void;
   /** Names the song, for screen readers. */
   readonly label: string;
   readonly disabled?: boolean;
-  /** False without deck B: a crossfade then plays as a cold start. */
-  readonly crossfadeAvailable: boolean;
 }) {
   const timed = value.type === 'crossfade' || value.type === 'gap';
-  const fallsBack = value.type === 'crossfade' && !crossfadeAvailable;
 
   function commitSeconds(text: string) {
     const seconds = Number(text);
@@ -61,7 +57,7 @@ export function CueTransitionPicker({
   }
 
   return (
-    <div className="flex items-center gap-1.5" title={fallsBack ? 'Plays as a cold start until you pick a second Media Source as Deck B, under the show source picker at the top' : TYPE_TIPS[value.type]}>
+    <div className="flex items-center gap-1.5" title={TYPE_TIPS[value.type]}>
       <ArrowRightFromLine size={14} className="shrink-0 text-[#666]" aria-hidden="true" />
       <select
         value={value.type}
@@ -96,7 +92,6 @@ export function CueTransitionPicker({
           s
         </label>
       )}
-      {fallsBack && <span className="text-[11px] text-amber-400">needs deck B (pick it at the top)</span>}
     </div>
   );
 }

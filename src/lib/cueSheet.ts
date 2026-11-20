@@ -733,18 +733,16 @@ export function toCueShow(value: unknown): CueShow | null {
       ...(kind === 'playlist' && file ? { file, next: toCueTransition(raw.next) ?? legacyNext } : {}),
     });
   }
-  const sourceNameB = kind === 'playlist' && typeof value.sourceNameB === 'string' ? value.sourceNameB : '';
   const show: CueShow = {
     name: typeof value.name === 'string' ? value.name : '',
     sourceName: typeof value.sourceName === 'string' ? value.sourceName : '',
     // The stored times are only a cache: re-derive them so a stale value can't desync the overlays.
-    cues: kind === 'playlist' ? withPlaylistTimes(cues, Boolean(sourceNameB)) : cues,
+    cues: kind === 'playlist' ? withPlaylistTimes(cues) : cues,
     players,
   };
   if (kind === 'playlist') {
     show.kind = 'playlist';
     if (typeof value.folder === 'string' && value.folder) show.folder = value.folder.slice(0, MAX_PATH);
-    if (sourceNameB) show.sourceNameB = sourceNameB;
   }
   return show;
 }
@@ -805,15 +803,15 @@ export function isPlaylistShow(show: Pick<CueShow, 'kind'> | null | undefined): 
 /**
  * Numbers playlist cues from 1 and lays the files out back to back as one virtual show
  * video, so everything that works on start times (current cue, Up Next, jumps, scene
- * switching) works unchanged. A crossfade overlaps the next song with the end of this one
- * (only with two decks: `crossfades`); cold starts, gaps and holds don't move the times,
- * because their waits happen outside the timeline.
+ * switching) works unchanged. A crossfade overlaps the next song with the end of this one;
+ * cold starts, gaps and holds don't move the times, because their waits happen outside
+ * the timeline.
  */
-export function withPlaylistTimes(cues: Cue[], crossfades = true): Cue[] {
+export function withPlaylistTimes(cues: Cue[]): Cue[] {
   let at = 0;
   return cues.map((cue, i) => {
     const timed = { ...cue, trackNumber: i + 1, startMs: at };
-    at += (cue.file?.durationMs ?? 0) - (crossfades ? crossfadeOverlapMs(cue, cues[i + 1]) : 0);
+    at += (cue.file?.durationMs ?? 0) - crossfadeOverlapMs(cue, cues[i + 1]);
     return timed;
   });
 }
@@ -897,47 +895,18 @@ function normalizePath(path: string): string {
   return /^[a-z]:\//i.test(slashed) ? slashed.toLowerCase() : slashed;
 }
 
-/** A full path OBS can open: `/…` on macOS / Linux, `C:\…` or `\\server\…` on Windows. */
-export function isAbsolutePath(path: string): boolean {
-  const trimmed = path.trim();
-  return trimmed.startsWith('/') || /^[a-z]:[\\/]/i.test(trimmed) || trimmed.startsWith('\\\\');
-}
-
 export function samePath(a: string, b: string): boolean {
   return normalizePath(a) === normalizePath(b);
 }
 
 /**
- * The cue whose file OBS has loaded, or -1. A file can be in the playlist twice, so
- * `hint` (the cue last loaded) wins when it matches.
+ * The cue that plays `path`, or -1. A file can be in the playlist twice, so `hint` (the
+ * cue last played) wins when it matches.
  */
 export function cueIndexForPath(cues: ReadonlyArray<Cue>, path: string | null, hint = -1): number {
   if (!path) return -1;
   if (hint >= 0 && cues[hint]?.file && samePath(cues[hint].file.path, path)) return hint;
   return cues.findIndex((c) => c.file && samePath(c.file.path, path));
-}
-
-function isWindowsPath(path: string): boolean {
-  return /^[a-z]:[\\/]/i.test(path) || path.startsWith('\\\\') || (path.includes('\\') && !path.includes('/'));
-}
-
-/** `folder` + `name`, with the folder's own separator. */
-export function joinPath(folder: string, name: string): string {
-  const trimmed = folder.trim();
-  if (!trimmed) return name;
-  const sep = isWindowsPath(trimmed) ? '\\' : '/';
-  return /[\\/]$/.test(trimmed) ? `${trimmed}${name}` : `${trimmed}${sep}${name}`;
-}
-
-/** The folder part of a path ('' when there is none). */
-export function dirname(path: string): string {
-  const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
-  return cut > 0 ? path.slice(0, cut) : '';
-}
-
-/** The file name part of a path. */
-export function basename(path: string): string {
-  return path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
 }
 
 /**
@@ -947,15 +916,13 @@ export function basename(path: string): string {
 export function playlistRowsToCues(
   rows: CueDraftRow[],
   players: ReadonlyArray<CuePlayer> = [],
-  crossfades = true,
 ): { cues: Cue[]; problems: Map<string, string> } {
   const problems = new Map<string, string>();
   const cues: Cue[] = [];
   for (const row of rows) {
     const path = row.file?.path.trim() ?? '';
     const durationMs = row.file?.durationMs ?? null;
-    if (!path) problems.set(row.id, 'Enter the file path');
-    else if (!isAbsolutePath(path)) problems.set(row.id, 'OBS needs the full path: enter the folder above');
+    if (!path) problems.set(row.id, 'Enter the file name');
     else if (durationMs === null) problems.set(row.id, "This file's length is unknown: drop the file again");
     else if (!row.blank && !row.title.trim()) problems.set(row.id, 'Enter a title');
     if (!path || durationMs === null) continue;
@@ -973,5 +940,5 @@ export function playlistRowsToCues(
       next: toCueTransition(row.next) ?? DEFAULT_TRANSITION,
     });
   }
-  return { cues: withPlaylistTimes(cues, crossfades), problems };
+  return { cues: withPlaylistTimes(cues), problems };
 }

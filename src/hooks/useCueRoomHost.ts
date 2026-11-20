@@ -82,9 +82,8 @@ function validateRemoteSubtitles(value: unknown): CueSubtitles {
 /**
  * A helper's playlist, checked against the one in OBS. A helper can reorder, retitle or
  * drop the streamer's song files and change how songs lead into each other, but can't
- * add a path: their browser can't see the streamer's disk, and it would let them make
- * OBS open any file. Lengths, the folder and deck B stay the streamer's, so a helper
- * can't skew the timeline.
+ * add a path: their browser can't see the streamer's music folder. Lengths and the folder
+ * stay the streamer's, so a helper can't skew the timeline.
  */
 function withHostFiles(next: CueShow, current: CueShow | null): CueShow {
   if (!current || !isPlaylistShow(current)) throw new Error('Only the streamer can set up song files');
@@ -94,12 +93,9 @@ function withHostFiles(next: CueShow, current: CueShow | null): CueShow {
     if (!file) throw new Error(`"${cue.title || 'A song'}" points at a file that isn't in the streamer's playlist`);
     return { ...cue, file: { ...file } };
   });
-  const show: CueShow = { ...next, cues: withPlaylistTimes(cues, Boolean(current.sourceNameB)) };
+  const show: CueShow = { ...next, cues: withPlaylistTimes(cues) };
   if (current.folder) show.folder = current.folder;
   else delete show.folder;
-  // Deck B is the streamer's choice, like the files.
-  if (current.sourceNameB) show.sourceNameB = current.sourceNameB;
-  else delete show.sourceNameB;
   return show;
 }
 

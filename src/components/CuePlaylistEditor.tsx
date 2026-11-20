@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import { EyeOff, FolderOpen, GripVertical, ListMusic, LoaderCircle, Trash2 } from 'lucide-react';
+import { useRef, useState, type ReactNode } from 'react';
+import { EyeOff, GripVertical, ListMusic, LoaderCircle, Trash2 } from 'lucide-react';
 import {
   DndContext,
   KeyboardSensor,
@@ -20,7 +20,6 @@ import { CSS } from '@dnd-kit/utilities';
 import {
   DEFAULT_TRANSITION,
   formatCueTime,
-  isAbsolutePath,
   playlistRowsToCues,
   songNumbers,
   type CueDraftRow,
@@ -49,7 +48,8 @@ interface PlaylistRowProps {
   readonly scenesKnown: boolean;
   /** The last row has no song after it, so no transition. */
   readonly isLast: boolean;
-  readonly crossfadeAvailable: boolean;
+  /** The file isn't in the music folder. */
+  readonly missing: boolean;
   readonly onUpdate: (fields: Partial<CueDraftRow>) => void;
   readonly onRemove: () => void;
 }
@@ -63,7 +63,7 @@ function SortablePlaylistRow({
   scenes,
   scenesKnown,
   isLast,
-  crossfadeAvailable,
+  missing,
   onUpdate,
   onRemove,
 }: PlaylistRowProps) {
@@ -169,10 +169,11 @@ function SortablePlaylistRow({
         <input
           value={row.file?.path ?? ''}
           onChange={(e) => onUpdate({ file: { path: e.target.value, durationMs } })}
-          placeholder="Full path of the file on this computer"
-          aria-label={`File path, row ${i + 1}`}
+          placeholder="File name in the music folder, e.g. Set 1/01 Intro.mp3"
+          aria-label={`File in the music folder, row ${i + 1}`}
+          title={missing ? 'Not in the music folder' : undefined}
           spellCheck={false}
-          className={`${FIELD_BASE} w-full py-1 font-mono text-[11px] text-[#888]`}
+          className={`${FIELD_BASE} w-full py-1 font-mono text-[11px] ${missing ? 'text-amber-300 ring-1 ring-amber-400/60' : 'text-[#888]'}`}
         />
         <span className="flex w-10 shrink-0 justify-end font-mono text-xs text-[#888] sm:hidden">{length}</span>
       </div>
@@ -184,29 +185,31 @@ function SortablePlaylistRow({
             value={row.next ?? DEFAULT_TRANSITION}
             onChange={(next) => onUpdate({ next })}
             label={row.title || `row ${i + 1}`}
-            crossfadeAvailable={crossfadeAvailable}
           />
         )}
       </div>
       {problem && !reading && <p className="col-span-full m-0 text-xs text-red-400">{problem}</p>}
+      {!problem && missing && (
+        <p className="col-span-full m-0 text-xs text-amber-300">Not in the music folder: this song can&apos;t play.</p>
+      )}
     </li>
   );
 }
 
 export interface CuePlaylistEditorProps {
   readonly rows: CueDraftRow[];
-  readonly folder: string;
+  /** The streamer's music folder picker, shown above the list. */
+  readonly folderPicker?: ReactNode;
+  /** Paths that aren't in the music folder. */
+  readonly missing?: ReadonlySet<string>;
   /** Row ids whose files are still being read. */
   readonly reading: ReadonlySet<string>;
   readonly scenes: string[];
   readonly scenesKnown: boolean;
   readonly onChange: (rows: CueDraftRow[]) => void;
-  readonly onFolderChange: (folder: string) => void;
-  /** False without deck B: crossfades then play as cold starts. */
-  readonly crossfadeAvailable: boolean;
   /**
    * Adds song files to the end of the list. Missing on a helper's panel: a helper's
-   * browser can't point OBS at files on the streamer's computer.
+   * browser can't see the streamer's music folder.
    */
   readonly onAddFiles?: (files: File[]) => void;
 }
@@ -217,16 +220,15 @@ export interface CuePlaylistEditorProps {
  */
 export function CuePlaylistEditor({
   rows,
-  folder,
+  folderPicker,
+  missing,
   reading,
   scenes,
   scenesKnown,
   onChange,
-  onFolderChange,
   onAddFiles,
-  crossfadeAvailable,
 }: CuePlaylistEditorProps) {
-  const { problems, cues } = playlistRowsToCues(rows, [], crossfadeAvailable);
+  const { problems, cues } = playlistRowsToCues(rows);
   const [allNext, setAllNext] = useState<CueTransition>(DEFAULT_TRANSITION);
   const numbers = songNumbers(rows);
   const lastCue = cues.at(-1);
@@ -253,8 +255,6 @@ export function CuePlaylistEditor({
     onChange(rows.map((row) => (row.id === id ? { ...row, ...fields } : row)));
   }
 
-  const folderMissing = !isAbsolutePath(folder);
-
   function addFiles(list: FileList | null) {
     const files = [...(list ?? [])].filter(isMediaFile);
     if (files.length > 0) onAddFiles?.(files);
@@ -262,34 +262,7 @@ export function CuePlaylistEditor({
 
   return (
     <div>
-      {onAddFiles && (
-        <label className="mb-3 flex flex-col gap-1">
-          <span className="flex items-center gap-1.5 text-xs text-[#888]">
-            <FolderOpen size={14} />
-            Folder the files are in, on the computer running OBS
-          </span>
-          <input
-            value={folder}
-            onChange={(e) => onFolderChange(e.target.value)}
-            placeholder="/Users/you/Music/Show  or  C:\Users\you\Music\Show"
-            spellCheck={false}
-            className={`${FIELD_BASE} w-full font-mono text-xs text-white ${
-              folderMissing ? 'ring-1 ring-amber-400/60' : ''
-            }`}
-          />
-          {folderMissing && (
-            <span className="text-xs text-amber-300">
-              Enter the full folder path. A browser only gets a dropped file&apos;s name, never where it is, and OBS
-              needs the full path to open it.
-            </span>
-          )}
-          <span className="text-[11px] text-[#666]">
-            Mac: select the folder in Finder and press <kbd>⌥⌘C</kbd> (Copy as Pathname), then paste it here. Windows:
-            Shift + right-click the folder, Copy as path. Changing the folder moves every row that was in the old
-            one; edit a row&apos;s path for a file somewhere else.
-          </span>
-        </label>
-      )}
+      {folderPicker && <div className="mb-3">{folderPicker}</div>}
       {rows.length > 1 && (
         <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-[#2a2a2a] bg-[#111] p-2">
           <span className="text-xs text-[#888]">Every song into the next:</span>
@@ -297,7 +270,6 @@ export function CuePlaylistEditor({
             value={allNext}
             onChange={setAllNext}
             label="every song"
-            crossfadeAvailable={crossfadeAvailable}
           />
           <button
             type="button"
@@ -333,7 +305,7 @@ export function CuePlaylistEditor({
                 scenes={scenes}
                 scenesKnown={scenesKnown}
                 isLast={i === rows.length - 1}
-                crossfadeAvailable={crossfadeAvailable}
+                missing={Boolean(row.file?.path && missing?.has(row.file.path))}
                 onUpdate={(fields) => update(row.id, fields)}
                 onRemove={() => onChange(rows.filter((r) => r.id !== row.id))}
               />
@@ -380,7 +352,7 @@ export function CuePlaylistEditor({
           {cues.length} {cues.length === 1 ? 'file' : 'files'} · {formatCueTime(totalMs)} in all
         </p>
         <p className="m-0 w-full text-xs text-[#666]">
-          Files play top to bottom in the show&apos;s Media Source. Drag{' '}
+          Files play top to bottom in this browser, from the music folder. Drag{' '}
           <GripVertical size={11} className="inline align-[-1px]" /> to change the order. Titles come from the
           file&apos;s tags, or from an <code>Artist - Title</code> file name.
         </p>

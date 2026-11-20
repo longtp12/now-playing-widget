@@ -23,8 +23,8 @@ export interface Cue {
    */
   roles: Record<string, string>;
   /**
-   * Playlist shows only: the song file OBS plays for this cue. `startMs` is then derived
-   * from the order and the durations (`withPlaylistTimes`), never set by hand.
+   * Playlist shows only: the song file the control panel plays for this cue. `startMs` is
+   * then derived from the order and the durations (`withPlaylistTimes`), never set by hand.
    */
   file?: CueFile;
   /** Playlist shows: how this song leads into the next one. Ignored on the last cue. */
@@ -45,14 +45,18 @@ export interface CueTransition {
 
 /** One song file in a playlist show. */
 export interface CueFile {
-  /** Absolute path on the streamer's computer, as OBS's Media Source `local_file` wants it. */
+  /**
+   * Where the file is in the music folder the streamer picked, e.g. `Set 1/01 Intro.mp3`.
+   * Playlists saved before in-browser playback hold full paths; those are matched by
+   * their trailing folders and file name.
+   */
   path: string;
   durationMs: number;
 }
 
 /**
  * `video`: one show video, cues are start times in it. `playlist`: one file per cue, played
- * one after another in the same Media Source, as if they were one long video.
+ * one after another by the control panel in the browser, as if they were one long video.
  */
 export type CueShowKind = 'video' | 'playlist';
 
@@ -69,19 +73,13 @@ export interface CuePlayer {
  */
 export interface CueShow {
   name: string;
-  /** Name of the OBS Media Source / VLC Video Source playing the show video. */
+  /** Name of the OBS Media Source / VLC Video Source playing the show video. Unused by playlists. */
   sourceName: string;
   cues: Cue[];
   /** Lineup columns, in order. */
   players: CuePlayer[];
   /** Missing on shows stored before playlists existed, which are all `video`. */
   kind?: CueShowKind;
-  /** Playlist shows: the folder the files were last added from, to prefill the next add. */
+  /** Playlist shows: the name of the music folder the file paths are in (for display). */
   folder?: string;
-  /**
-   * Playlist shows: the second Media Source ("deck B"). The two decks take turns, so the
-   * next song is always preloaded and can crossfade in. Without it, one deck plays
-   * everything and crossfades act as cold starts.
-   */
-  sourceNameB?: string;
 }
