@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { EyeOff, GripVertical, ListMusic, LoaderCircle, Trash2 } from 'lucide-react';
+import { EyeOff, GripVertical, ListMusic, LoaderCircle, Timer, Trash2 } from 'lucide-react';
 import {
   DndContext,
   KeyboardSensor,
@@ -19,7 +19,10 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import {
   DEFAULT_TRANSITION,
+  MAX_BREAK_MS,
   formatCueTime,
+  newDraftRow,
+  playlistDurationMs,
   playlistRowsToCues,
   songNumbers,
   type CueDraftRow,
@@ -48,6 +51,8 @@ interface PlaylistRowProps {
   readonly scenesKnown: boolean;
   /** The last row has no song after it, so no transition. */
   readonly isLast: boolean;
+  /** The row after this one is a blank with no file: the music stops there whatever the transition. */
+  readonly beforeBreak: boolean;
   /** The file isn't in the music folder. */
   readonly missing: boolean;
   readonly onUpdate: (fields: Partial<CueDraftRow>) => void;
@@ -63,6 +68,7 @@ function SortablePlaylistRow({
   scenes,
   scenesKnown,
   isLast,
+  beforeBreak,
   missing,
   onUpdate,
   onRemove,
@@ -71,7 +77,11 @@ function SortablePlaylistRow({
     id: row.id,
   });
   const durationMs = row.file?.durationMs ?? null;
-  const length = reading ? (
+  // A blank with no file is a break: the music stops and waits for Play.
+  const isBreak = row.blank && !row.file?.path.trim();
+  const length = isBreak ? (
+    row.breakMs ? formatCueTime(row.breakMs) : '–'
+  ) : reading ? (
     <LoaderCircle size={13} className="animate-spin" aria-label="Reading the file" />
   ) : durationMs !== null ? (
     formatCueTime(durationMs)
@@ -103,7 +113,7 @@ function SortablePlaylistRow({
         <input
           value={row.title}
           onChange={(e) => onUpdate({ title: e.target.value })}
-          placeholder="Blank: plays, but hidden on the overlays. Label (optional)"
+          placeholder={isBreak ? 'Blank: hidden on the overlays. Label (optional), e.g. MC' : 'Blank: plays, but hidden on the overlays. Label (optional)'}
           aria-label={`Blank label, row ${i + 1}`}
           className={`${FIELD_BASE} col-start-2 row-start-1 w-full text-[13px] text-[#aaa] italic sm:col-span-2`}
         />
@@ -169,7 +179,11 @@ function SortablePlaylistRow({
         <input
           value={row.file?.path ?? ''}
           onChange={(e) => onUpdate({ file: { path: e.target.value, durationMs } })}
-          placeholder="File name in the music folder, e.g. Set 1/01 Intro.mp3"
+          placeholder={
+            row.blank
+              ? 'Optional: a clip to play under it. Empty: the music stops until Play'
+              : 'File name in the music folder, e.g. Set 1/01 Intro.mp3'
+          }
           aria-label={`File in the music folder, row ${i + 1}`}
           title={missing ? 'Not in the music folder' : undefined}
           spellCheck={false}
@@ -178,8 +192,17 @@ function SortablePlaylistRow({
         <span className="flex w-10 shrink-0 justify-end font-mono text-xs text-[#888] sm:hidden">{length}</span>
       </div>
       <div className="col-span-2 col-start-2 sm:col-span-4">
-        {isLast ? (
+        {isBreak ? (
+          <BreakLengthField
+            valueMs={row.breakMs ?? null}
+            isLast={isLast}
+            label={row.title || `row ${i + 1}`}
+            onChange={(breakMs) => onUpdate({ breakMs })}
+          />
+        ) : isLast ? (
           <span className="text-[11px] text-[#666]">Last song: the set ends here</span>
+        ) : beforeBreak ? (
+          <span className="text-[11px] text-[#666]">Plays to its end, then the music stops for the blank below</span>
         ) : (
           <CueTransitionPicker
             value={row.next ?? DEFAULT_TRANSITION}
@@ -193,6 +216,57 @@ function SortablePlaylistRow({
         <p className="col-span-full m-0 text-xs text-amber-300">Not in the music folder: this song can&apos;t play.</p>
       )}
     </li>
+  );
+}
+
+/**
+ * How long a blank with no file lasts: seconds of silence before the next song starts by
+ * itself, or empty to wait for Play. Commits when it loses focus or on Enter.
+ */
+export function BreakLengthField({
+  valueMs,
+  isLast,
+  label,
+  onChange,
+  disabled = false,
+}: {
+  readonly valueMs: number | null;
+  readonly isLast: boolean;
+  /** Names the blank, for screen readers. */
+  readonly label: string;
+  readonly onChange: (breakMs: number | undefined) => void;
+  readonly disabled?: boolean;
+}) {
+  function commit(text: string) {
+    const seconds = Number(text);
+    const ms = text.trim() && Number.isFinite(seconds) && seconds > 0 ? Math.min(Math.round(seconds * 1000), MAX_BREAK_MS) : undefined;
+    if (ms !== (valueMs ?? undefined)) onChange(ms);
+  }
+
+  let hint = 'Empty: the music stops here until you press Play';
+  if (valueMs) hint = isLast ? 'of silence, then the set ends' : 'of silence, then the next song starts by itself';
+
+  return (
+    <label className="flex items-center gap-1.5 text-[11px] text-[#666]">
+      <Timer size={14} className="shrink-0" aria-hidden="true" />
+      <input
+        // Remounts when the stored value changes, so the field shows it again.
+        key={valueMs ?? 'none'}
+        type="number"
+        min={0}
+        step={1}
+        defaultValue={valueMs ? valueMs / 1000 : ''}
+        placeholder="–"
+        disabled={disabled}
+        onBlur={(e) => commit(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') commit(e.currentTarget.value);
+        }}
+        aria-label={`Length in seconds, ${label}`}
+        className={`${FIELD_BASE} w-16 py-1 text-xs text-white`}
+      />
+      <span>{valueMs ? `s ${hint}` : `s · ${hint}`}</span>
+    </label>
   );
 }
 
@@ -231,8 +305,9 @@ export function CuePlaylistEditor({
   const { problems, cues } = playlistRowsToCues(rows);
   const [allNext, setAllNext] = useState<CueTransition>(DEFAULT_TRANSITION);
   const numbers = songNumbers(rows);
-  const lastCue = cues.at(-1);
-  const totalMs = lastCue ? lastCue.startMs + (lastCue.file?.durationMs ?? 0) : 0;
+  const totalMs = playlistDurationMs(cues);
+  const fileCount = cues.filter((c) => c.file).length;
+  const breakCount = cues.length - fileCount;
   const fileRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
 
@@ -305,6 +380,7 @@ export function CuePlaylistEditor({
                 scenes={scenes}
                 scenesKnown={scenesKnown}
                 isLast={i === rows.length - 1}
+                beforeBreak={Boolean(rows[i + 1]?.blank && !rows[i + 1].file?.path.trim())}
                 missing={Boolean(row.file?.path && missing?.has(row.file.path))}
                 onUpdate={(fields) => update(row.id, fields)}
                 onRemove={() => onChange(rows.filter((r) => r.id !== row.id))}
@@ -348,13 +424,19 @@ export function CuePlaylistEditor({
             />
           </div>
         )}
+        <button type="button" onClick={() => onChange([...rows, newDraftRow({ blank: true })])} className={GHOST_BUTTON}>
+          <EyeOff size={14} />
+          Add blank
+        </button>
         <p className="m-0 text-xs text-[#888]">
-          {cues.length} {cues.length === 1 ? 'file' : 'files'} · {formatCueTime(totalMs)} in all
+          {fileCount} {fileCount === 1 ? 'file' : 'files'}
+          {breakCount > 0 && ` · ${breakCount} ${breakCount === 1 ? 'break' : 'breaks'}`} · {formatCueTime(totalMs)} in all
         </p>
         <p className="m-0 w-full text-xs text-[#666]">
           Files play top to bottom in this browser, from the music folder. Drag{' '}
           <GripVertical size={11} className="inline align-[-1px]" /> to change the order. Titles come from the
-          file&apos;s tags, or from an <code>Artist - Title</code> file name.
+          file&apos;s tags, or from an <code>Artist - Title</code> file name. A blank (MC talk, intermission) hides
+          Now Playing; with no file, the music stops there for its length, or until you press Play.
         </p>
       </div>
     </div>

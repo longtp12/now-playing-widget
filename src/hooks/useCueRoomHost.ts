@@ -89,6 +89,11 @@ function withHostFiles(next: CueShow, current: CueShow | null): CueShow {
   if (!current || !isPlaylistShow(current)) throw new Error('Only the streamer can set up song files');
   const known = current.cues.flatMap((c) => (c.file ? [c.file] : []));
   const cues = next.cues.map((cue) => {
+    // A blank with no file is a break: nothing to check.
+    if (cue.blank && !cue.file) {
+      const { next: _next, ...rest } = cue;
+      return rest;
+    }
     const file = cue.file && known.find((f) => samePath(f.path, cue.file?.path ?? ''));
     if (!file) throw new Error(`"${cue.title || 'A song'}" points at a file that isn't in the streamer's playlist`);
     return { ...cue, file: { ...file } };

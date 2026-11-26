@@ -1,6 +1,6 @@
 import type { MediaStatus } from '../hooks/useObs';
 import type { Cue, CueTransition } from '../types/cue';
-import { crossfadeOverlapMs, cueIndexForPath, playlistDurationMs } from './cueSheet';
+import { crossfadeOverlapMs, cueIndexForPath, isBreakCue, playlistDurationMs } from './cueSheet';
 
 /**
  * Playlist shows played in the control panel's browser tab. This file holds the pure
@@ -101,11 +101,17 @@ export function playerCueIndex(cues: ReadonlyArray<Cue>, state: PlayerState | nu
 
 /**
  * Where the songs from `index` on stop running into each other: crossfades and cold starts
- * continue the timeline without a break, a gap or a break ends it.
+ * continue the timeline without a break; a gap, a hold or a blank with no file ends it.
  */
 function runEndMs(cues: Cue[], index: number): number {
   let i = index;
-  while (i + 1 < cues.length && cues[i].next?.type !== 'gap' && cues[i].next?.type !== 'hold') i++;
+  while (
+    i + 1 < cues.length &&
+    !isBreakCue(cues[i + 1]) &&
+    cues[i].next?.type !== 'gap' &&
+    cues[i].next?.type !== 'hold'
+  )
+    i++;
   return cues[i].startMs + (cues[i].file?.durationMs ?? 0);
 }
 
@@ -119,6 +125,18 @@ export function playerMediaStatus(cues: Cue[], state: PlayerState | null, now = 
   const totalMs = playlistDurationMs(cues);
   const index = playerCueIndex(cues, state);
   const cue = cues[index];
+  // In a blank with no file: nothing plays. A timed one runs the cursor through its silence
+  // (`wait.until` is when it ends); one that waits for Play holds the cursor at its start.
+  if (state && isBreakCue(cue)) {
+    const lengthMs = cue.breakMs ?? 0;
+    const endMs = cue.startMs + lengthMs;
+    const limitMs = Math.max(cue.startMs, endMs - 1);
+    if (state.wait?.kind === 'gap' && lengthMs > 0) {
+      const cursorMs = Math.min(Math.max(cue.startMs, endMs - Math.max(0, state.wait.until - now)), limitMs);
+      return { state: 'playing', cursorMs, durationMs: totalMs, at: now, limitMs };
+    }
+    return { state: 'paused', cursorMs: cue.startMs, durationMs: totalMs, at: now, limitMs: cue.startMs };
+  }
   if (!state || !cue?.file) return { state: 'stopped', cursorMs: 0, durationMs: totalMs, at: now };
   const nextStart = cues[index + 1]?.startMs ?? Infinity;
   const songLimit = Math.max(cue.startMs, Math.min(cue.startMs + cue.file.durationMs, nextStart) - 1);

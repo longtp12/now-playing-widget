@@ -29,6 +29,11 @@ export interface Cue {
   file?: CueFile;
   /** Playlist shows: how this song leads into the next one. Ignored on the last cue. */
   next?: CueTransition;
+  /**
+   * Playlist blanks with no file: how long the silence lasts before the next song starts
+   * by itself. Missing: the blank waits for Play.
+   */
+  breakMs?: number;
 }
 
 /**

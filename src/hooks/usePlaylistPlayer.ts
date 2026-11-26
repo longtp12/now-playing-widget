@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type OBSWebSocket from 'obs-websocket-js';
 import type { OBSRequestTypes } from 'obs-websocket-js';
-import { cueIndexForPath, isPlaylistShow, playlistPosition, samePath, withPlaylistTimes } from '../lib/cueSheet';
+import { cueIndexForPath, isBreakCue, isPlaylistShow, playlistPosition, samePath, withPlaylistTimes } from '../lib/cueSheet';
 import { AudioEngine, DEFAULT_SAMPLE_RATE, SAMPLE_RATES, type SampleRate } from '../lib/audioEngine';
 import { findInFolder, readFromFolder, type FolderIndex } from '../lib/musicFolder';
 import {
@@ -406,6 +406,11 @@ export function usePlaylistPlayer({
         // A cold start or a fade that is on the clock takes over by itself.
         if (plan.armed) return;
       }
+      // A blank with no file next: whatever the transition, the music stops there.
+      if (isBreakCue(after)) {
+        await startSongRef.current(index + 1, 0, 0, true);
+        return;
+      }
       if (effectiveTransition(list[index]).type === 'hold') {
         modeRef.current = 'ended';
         setWait({ kind: 'hold', nextIndex: index + 1 });
@@ -503,7 +508,39 @@ export function usePlaylistPlayer({
   const startSong = useCallback(
     async (index: number, offsetSec: number, fadeSec: number, play: boolean) => {
       const engine = getEngine();
-      const cue = stateRef.current.cues[index];
+      const { cues: list } = stateRef.current;
+      const cue = list[index];
+      if (isBreakCue(cue)) {
+        // A blank with no file: the music stops (fading out of a playing song). A timed one
+        // starts the next song after its silence, like a gap; otherwise Play starts it.
+        const fading = fadeSec > 0 && modeRef.current === 'playing' && engine.running;
+        genRef.current++;
+        clearTimers();
+        planRef.current = null;
+        setError(null);
+        const prev = curRef.current;
+        if (fading) {
+          for (const ch of ['A', 'B'] as const) engine.fadeOut(ch, engine.now, fadeSec);
+        } else {
+          engine.stopAll();
+        }
+        await engine.resume().catch(() => {});
+        curRef.current = { index, path: '', ch: prev ? otherDeck(prev.ch) : 'A' };
+        modeRef.current = 'ended';
+        const hasNext = index + 1 < list.length;
+        const leftMs = Math.max(0, (cue?.breakMs ?? 0) - offsetSec * 1000);
+        if (hasNext && cue?.breakMs && play) {
+          const gen = genRef.current;
+          setWait({ kind: 'gap', until: Date.now() + leftMs, nextIndex: index + 1 });
+          at(engine.now + leftMs / 1000, () => {
+            background(() => (gen === genRef.current ? startSongRef.current(index + 1, 0, 0, true) : undefined), "Couldn't start the next song");
+          });
+        } else {
+          setWait(hasNext ? { kind: 'hold', nextIndex: index + 1 } : null);
+        }
+        publishNow();
+        return;
+      }
       if (!cue?.file) throw new Error('That song has no file');
       const gen = ++genRef.current;
       clearTimers();
@@ -531,7 +568,7 @@ export function usePlaylistPlayer({
       fixDuration(cue.file.path, buffer.duration * 1000);
       planNext(gen);
     },
-    [getEngine, clearTimers, setWait, loadBuffer, background, songEnded, publishNow, fixDuration, planNext],
+    [getEngine, clearTimers, setWait, at, loadBuffer, background, songEnded, publishNow, fixDuration, planNext],
   );
   useEffect(() => {
     startSongRef.current = startSong;
@@ -565,6 +602,23 @@ export function usePlaylistPlayer({
     const { cues: list } = stateRef.current;
     const index = playerCueIndex(list, st);
     const cue = list[index];
+    if (st && st.state !== 'stopped' && isBreakCue(cue)) {
+      await stopAll();
+      curRef.current = { index, path: '', ch: 'A' };
+      modeRef.current = 'ended';
+      const w = st.wait;
+      setWait(w);
+      if (w?.kind === 'gap') {
+        // A timed blank: count down what's left of its silence.
+        const gen = genRef.current;
+        const engine = getEngine();
+        at(engine.now + Math.max(0, w.until - Date.now()) / 1000, () => {
+          background(() => (gen === genRef.current ? startSong(w.nextIndex, 0, 0, true) : undefined), "Couldn't start the next song");
+        });
+      }
+      publishNow();
+      return;
+    }
     if (!st || st.state === 'stopped' || !cue?.file) {
       await stopAll();
       return;
@@ -790,7 +844,8 @@ export function usePlaylistPlayer({
     void run(() => {
       const cur = curRef.current;
       if (!cur) return;
-      const index = cueIndexForPath(cues, cur.path, cur.index);
+      // A break has no file to find it by: it keeps its place.
+      const index = cur.path ? cueIndexForPath(cues, cur.path, cur.index) : cur.index;
       if (index !== cur.index) {
         curRef.current = { ...cur, index };
         publishNow();

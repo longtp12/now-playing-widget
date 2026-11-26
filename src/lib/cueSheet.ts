@@ -102,7 +102,7 @@ const ROLE_REM = /^REM\s+ROLE\s+"([^"]*)"\s+(.+)$/i;
 /** `REM FILE "path"` inside a TRACK: the song file a playlist show plays for it. */
 const FILE_REM = /^REM\s+FILE\s+(.+)$/i;
 
-/** `REM DURATION ms` inside a TRACK: the length of its song file. */
+/** `REM DURATION ms` inside a TRACK: the length of its song file, or of a blank with no file. */
 const DURATION_REM = /^REM\s+DURATION\s+(\d+)$/i;
 
 /** `REM TRANSITION "crossfade 4000"` (or cold / gap 5000 / hold) inside a TRACK: how it leads into the next. */
@@ -126,6 +126,7 @@ interface DraftCue {
   roles?: Record<string, string>;
   file?: CueFile;
   next?: CueTransition;
+  breakMs?: number;
 }
 
 /** Sorts by start time, drops (and reports) cues that share a start time, and numbers from 1. */
@@ -157,6 +158,7 @@ function finalize(drafts: DraftCue[], album: string, errors: CueParseError[], li
     roles: d.roles ?? {},
     ...(d.file ? { file: d.file } : {}),
     ...(d.next ? { next: d.next } : {}),
+    ...(d.breakMs ? { breakMs: d.breakMs } : {}),
   }));
 }
 
@@ -214,6 +216,9 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
           ? { file: { path: track.filePath, durationMs: track.fileDurationMs } }
           : {}),
         ...(track.next ? { next: track.next } : {}),
+        ...(track.blank && !track.filePath && track.fileDurationMs
+          ? { breakMs: Math.min(track.fileDurationMs, MAX_BREAK_MS) }
+          : {}),
       });
     }
     track = null;
@@ -324,7 +329,9 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
   closeTrack();
 
   const cues = finalize(drafts, showTitle, errors, lines);
-  const kind: CueShowKind = cues.length > 0 && cues.every((c) => c.file) ? 'playlist' : 'video';
+  // A playlist: every song has a file. A blank may have none (a break that waits for Play).
+  const kind: CueShowKind =
+    cues.some((c) => c.file) && cues.every((c) => c.file || c.blank) ? 'playlist' : 'video';
   // A playlist's times come from its order and file lengths, whatever INDEX said.
   return { name: showTitle, cues: kind === 'playlist' ? withPlaylistTimes(cues) : cues, players, errors, kind };
 }
@@ -435,6 +442,8 @@ export function formatCueSheet(name: string, cues: Cue[], players: ReadonlyArray
       lines.push(`    REM FILE ${cueField(cue.file.path)}`);
       lines.push(`    REM DURATION ${Math.round(cue.file.durationMs)}`);
       if (cue.next) lines.push(`    REM TRANSITION ${cueField(formatTransition(cue.next))}`);
+    } else if (cue.blank && cue.breakMs) {
+      lines.push(`    REM DURATION ${Math.round(cue.breakMs)}`);
     }
     lines.push(`    INDEX 01 ${time}`);
   });
@@ -583,6 +592,8 @@ export interface CueDraftRow {
   file?: { path: string; durationMs: number | null };
   /** Playlist rows: how this song leads into the next. */
   next?: CueTransition;
+  /** Playlist blanks with no file: seconds of silence before the next song, or none to wait for Play. */
+  breakMs?: number;
 }
 
 let nextDraftRowId = 0;
@@ -615,6 +626,7 @@ export function cuesToDraftRows(cues: Cue[]): CueDraftRow[] {
       roles: cue.roles,
       ...(cue.file ? { file: { ...cue.file } } : {}),
       ...(cue.next ? { next: { ...cue.next } } : {}),
+      ...(cue.breakMs ? { breakMs: cue.breakMs } : {}),
     }),
   );
 }
@@ -718,8 +730,8 @@ export function toCueShow(value: unknown): CueShow | null {
     const blank = isRecord(raw) && raw.blank === true;
     if (!isRecord(raw) || typeof raw.startMs !== 'number' || (typeof raw.title !== 'string' && !blank)) continue;
     const file = toCueFile(raw.file);
-    // A playlist cue can't play without its file.
-    if (kind === 'playlist' && !file) continue;
+    // A playlist song can't play without its file; a blank without one is a break.
+    if (kind === 'playlist' && !file && !blank) continue;
     cues.push({
       trackNumber: cues.length + 1,
       startMs: raw.startMs,
@@ -731,6 +743,7 @@ export function toCueShow(value: unknown): CueShow | null {
       blank,
       roles: toRoles(raw.roles, players),
       ...(kind === 'playlist' && file ? { file, next: toCueTransition(raw.next) ?? legacyNext } : {}),
+      ...(kind === 'playlist' && !file && blank && toBreakMs(raw.breakMs) ? { breakMs: toBreakMs(raw.breakMs) } : {}),
     });
   }
   const show: CueShow = {
@@ -745,6 +758,12 @@ export function toCueShow(value: unknown): CueShow | null {
     if (typeof value.folder === 'string' && value.folder) show.folder = value.folder.slice(0, MAX_PATH);
   }
   return show;
+}
+
+/** A stored break length, clamped into range; undefined when missing or not positive. */
+export function toBreakMs(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined;
+  return Math.min(Math.round(value), MAX_BREAK_MS);
 }
 
 function toCueFile(value: unknown): CueFile | null {
@@ -801,6 +820,29 @@ export function isPlaylistShow(show: Pick<CueShow, 'kind'> | null | undefined): 
 }
 
 /**
+ * Timeline length of a playlist blank with no file (MC talk, intermission). The music stops
+ * there and waits for Play, so the wait happens outside the timeline; the blank only needs
+ * a slot of its own so the overlays can tell they're in it.
+ */
+export const BREAK_SLOT_MS = 1_000;
+
+/** Longest timed blank: an intermission. */
+export const MAX_BREAK_MS = 3_600_000;
+
+/**
+ * A playlist blank with no file: the music stops and the overlays hide, for `breakMs` of
+ * silence or (without it) until Play.
+ */
+export function isBreakCue(cue: Pick<Cue, 'blank' | 'file'> | undefined): boolean {
+  return Boolean(cue?.blank && !cue.file);
+}
+
+/** How long a playlist cue takes on the timeline: its file, a timed blank's silence, or a break's slot. */
+export function playlistCueMs(cue: Cue): number {
+  return cue.file?.durationMs ?? (cue.blank ? (cue.breakMs ?? BREAK_SLOT_MS) : 0);
+}
+
+/**
  * Numbers playlist cues from 1 and lays the files out back to back as one virtual show
  * video, so everything that works on start times (current cue, Up Next, jumps, scene
  * switching) works unchanged. A crossfade overlaps the next song with the end of this one;
@@ -811,7 +853,7 @@ export function withPlaylistTimes(cues: Cue[]): Cue[] {
   let at = 0;
   return cues.map((cue, i) => {
     const timed = { ...cue, trackNumber: i + 1, startMs: at };
-    at += (cue.file?.durationMs ?? 0) - crossfadeOverlapMs(cue, cues[i + 1]);
+    at += playlistCueMs(cue) - crossfadeOverlapMs(cue, cues[i + 1]);
     return timed;
   });
 }
@@ -878,14 +920,14 @@ export function crossfadeOverlapMs(cue: Cue, after: Cue | undefined): number {
 /** Length of the whole playlist. */
 export function playlistDurationMs(cues: ReadonlyArray<Cue>): number {
   const last = cues.at(-1);
-  return last ? last.startMs + (last.file?.durationMs ?? 0) : 0;
+  return last ? last.startMs + playlistCueMs(last) : 0;
 }
 
 /** Which file holds `ms` on the playlist's timeline, and where in it. Null for an empty playlist. */
 export function playlistPosition(cues: Cue[], ms: number): { index: number; offsetMs: number } | null {
   if (cues.length === 0) return null;
   const index = Math.max(0, currentCueIndex(cues, ms));
-  const length = cues[index].file?.durationMs ?? 0;
+  const length = playlistCueMs(cues[index]);
   return { index, offsetMs: Math.min(Math.max(0, ms - cues[index].startMs), Math.max(0, length - 1)) };
 }
 
@@ -911,7 +953,8 @@ export function cueIndexForPath(cues: ReadonlyArray<Cue>, path: string | null, h
 
 /**
  * Turns playlist editor rows into cues in row order, timed by `withPlaylistTimes`.
- * Rows that can't be saved are listed in `problems` (row id → reason).
+ * Rows that can't be saved are listed in `problems` (row id → reason). A blank with no
+ * file becomes a break (see `isBreakCue`).
  */
 export function playlistRowsToCues(
   rows: CueDraftRow[],
@@ -922,6 +965,21 @@ export function playlistRowsToCues(
   for (const row of rows) {
     const path = row.file?.path.trim() ?? '';
     const durationMs = row.file?.durationMs ?? null;
+    if (row.blank && !path) {
+      cues.push({
+        trackNumber: cues.length + 1,
+        startMs: 0,
+        title: row.title.trim(),
+        artist: '',
+        album: row.album,
+        artUrl: null,
+        scene: row.scene,
+        blank: true,
+        roles: cleanRoles(row.roles, players),
+        ...(toBreakMs(row.breakMs) ? { breakMs: toBreakMs(row.breakMs) } : {}),
+      });
+      continue;
+    }
     if (!path) problems.set(row.id, 'Enter the file name');
     else if (durationMs === null) problems.set(row.id, "This file's length is unknown: drop the file again");
     else if (!row.blank && !row.title.trim()) problems.set(row.id, 'Enter a title');

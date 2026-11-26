@@ -55,6 +55,7 @@ import {
   DEFAULT_TRANSITION,
   describeTransition,
   withPlaylistTimes,
+  isBreakCue,
   splitArtistTitle,
   parseCueSheet,
   parseCueLabel,
@@ -107,7 +108,7 @@ import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalList
 import { CSS } from '@dnd-kit/utilities';
 import { CueSubtitlesSection } from '../components/CueSubtitlesSection';
 import { CueLineupEditor, RoleDatalist, RoleInput } from '../components/CueLineupEditor';
-import { CuePlaylistEditor } from '../components/CuePlaylistEditor';
+import { BreakLengthField, CuePlaylistEditor } from '../components/CuePlaylistEditor';
 import { CuePlayerPanel, MusicFolderPicker } from '../components/CuePlayerPanel';
 import { CueProgressBar } from '../components/CueProgressBar';
 import { CueTransitionPicker } from '../components/CueTransitionPicker';
@@ -1187,6 +1188,17 @@ function CueControlPanel({
     void save({ ...show, cues: withPlaylistTimes(cues) });
   }
 
+  /** A blank with no file: seconds of silence before the next song, or none to wait for Play. */
+  function saveBreakLength(trackNumber: number, breakMs: number | undefined) {
+    if (!show) return;
+    const cues = show.cues.map((c) => {
+      if (c.trackNumber !== trackNumber) return c;
+      const { breakMs: _old, ...rest } = c;
+      return breakMs ? { ...rest, breakMs } : rest;
+    });
+    void save({ ...show, cues: withPlaylistTimes(cues) });
+  }
+
   function saveScene(trackNumber: number, scene: string | null) {
     if (!show) return;
     void save({ ...show, cues: show.cues.map((c) => (c.trackNumber === trackNumber ? { ...c, scene } : c)) });
@@ -1336,6 +1348,11 @@ function CueControlPanel({
     const cue = cues[currentIndex];
     const after = cues[currentIndex + 1];
     if (!cue || !after || media?.ended || media?.state === 'stopped') return null;
+    if (isBreakCue(after)) {
+      return after.breakMs
+        ? `Then a ${formatCueTime(after.breakMs)} blank, then the next song`
+        : 'Then a blank: the music stops until Play';
+    }
     const t = effectiveTransition(cue);
     const what = after.blank ? 'the next blank' : `song ${numbers[currentIndex + 1]}`;
     if (t.type === 'hold') return `Then a break: stops after this song, Play starts ${what}`;
@@ -1967,7 +1984,23 @@ function CueControlPanel({
                           className="w-full sm:w-[160px] sm:shrink-0"
                           onChange={(scene) => saveScene(cue.trackNumber, scene)}
                         />
-                        {playlist && i < cues.length - 1 && (
+                        {playlist && isBreakCue(cue) && (
+                          <div className="w-full sm:pl-[86px]">
+                            <BreakLengthField
+                              valueMs={cue.breakMs ?? null}
+                              isLast={i === cues.length - 1}
+                              label={label}
+                              disabled={!connected || draft !== null}
+                              onChange={(ms) => saveBreakLength(cue.trackNumber, ms)}
+                            />
+                          </div>
+                        )}
+                        {playlist && !isBreakCue(cue) && isBreakCue(cues[i + 1]) && (
+                          <div className="w-full text-[11px] text-[#666] sm:pl-[86px]">
+                            Plays to its end, then the music stops for the blank below
+                          </div>
+                        )}
+                        {playlist && !isBreakCue(cue) && i < cues.length - 1 && !isBreakCue(cues[i + 1]) && (
                           <div className="w-full sm:pl-[86px]">
                             <CueTransitionPicker
                               value={cue.next ?? DEFAULT_TRANSITION}
