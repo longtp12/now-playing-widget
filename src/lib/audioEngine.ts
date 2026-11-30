@@ -5,9 +5,11 @@ import { fadeGains, type DeckId } from './playlistPlayer';
  * decks, mixed into one output. Everything is scheduled on the AudioContext clock, so
  * starts and crossfades land on the sample and keep time in a background tab.
  *
- *   channel A gain ─┐
- *                   ├─ limiter ─ master volume ─ speakers (OBS captures the browser app)
- *   channel B gain ─┘
+ *   song A ─ trim ─ channel A gain ─┐
+ *                                   ├─ limiter ─ master volume ─ speakers (OBS captures the browser app)
+ *   song B ─ trim ─ channel B gain ─┘
+ *
+ * The trim is the song's own level (`Cue.gainDb`); the channel gain does the fades.
  */
 
 export const SAMPLE_RATES = [44_100, 48_000] as const;
@@ -16,6 +18,8 @@ export const DEFAULT_SAMPLE_RATE: SampleRate = 48_000;
 
 /** Points in a crossfade's gain curve. */
 const CURVE_POINTS = 65;
+/** A trim change glides over about this long (time constant), so it doesn't click. */
+const TRIM_GLIDE_SEC = 0.05;
 /** A cut ramps the old song down this fast, so it doesn't click. */
 const CUT_RAMP_SEC = 0.03;
 
@@ -34,6 +38,8 @@ const FADE_OUT = curve('out');
 export interface Voice {
   buffer: AudioBuffer;
   source: AudioBufferSourceNode;
+  /** The song's own level, between the source and the channel. */
+  trim: GainNode;
   /** Context time at which the file's position 0 is (or would be) playing. */
   zeroCtx: number;
   /** Context time the song starts sounding. */
@@ -102,9 +108,18 @@ export class AudioEngine {
   /**
    * Starts `buffer` from `offsetSec` on `ch` at context time `when` (now if it's past),
    * replacing whatever the channel had. `fadeSec` fades it in on the equal-power curve.
-   * `onEnded` runs when the song plays to its end (not when it's stopped).
+   * `onEnded` runs when the song plays to its end (not when it's stopped). `trim` is the
+   * song's own gain multiplier, on top of the master volume.
    */
-  play(ch: DeckId, buffer: AudioBuffer, offsetSec: number, when: number, fadeSec = 0, onEnded?: () => void): Voice {
+  play(
+    ch: DeckId,
+    buffer: AudioBuffer,
+    offsetSec: number,
+    when: number,
+    fadeSec = 0,
+    onEnded?: () => void,
+    trim = 1,
+  ): Voice {
     this.stop(ch);
     const at = Math.max(when, this.now);
     const gain = this.channels[ch].gain;
@@ -117,10 +132,12 @@ export class AudioEngine {
     }
     const source = this.ctx.createBufferSource();
     source.buffer = buffer;
-    source.connect(this.channels[ch]);
+    const trimNode = this.ctx.createGain();
+    trimNode.gain.value = Math.max(0, trim);
+    source.connect(trimNode).connect(this.channels[ch]);
     const offset = Math.min(Math.max(0, offsetSec), Math.max(0, buffer.duration - 0.01));
     source.start(at, offset);
-    const voice: Voice = { buffer, source, zeroCtx: at - offset, startCtx: at };
+    const voice: Voice = { buffer, source, trim: trimNode, zeroCtx: at - offset, startCtx: at };
     source.onended = () => {
       if (this.voices[ch] !== voice) return;
       this.voices[ch] = null;
@@ -166,6 +183,17 @@ export class AudioEngine {
   stopAll() {
     this.stop('A');
     this.stop('B');
+  }
+
+  /** Changes the level of the song on `ch` (playing or scheduled), gliding to it. */
+  setTrim(ch: DeckId, mul: number) {
+    const v = this.voices[ch];
+    if (!v) return;
+    const gain = v.trim.gain;
+    const target = Math.max(0, mul);
+    if (Math.abs(gain.value - target) < 1e-4) return;
+    gain.cancelScheduledValues(this.now);
+    gain.setTargetAtTime(target, this.now, TRIM_GLIDE_SEC);
   }
 
   setVolume(mul: number) {

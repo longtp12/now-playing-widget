@@ -112,6 +112,7 @@ import { BreakLengthField, CuePlaylistEditor } from '../components/CuePlaylistEd
 import { CuePlayerPanel, MusicFolderPicker } from '../components/CuePlayerPanel';
 import { CueProgressBar } from '../components/CueProgressBar';
 import { CueTransitionPicker } from '../components/CueTransitionPicker';
+import { TrackGainField } from '../components/TrackGainField';
 import {
   ARMED_BUTTON,
   CopyField,
@@ -1188,6 +1189,17 @@ function CueControlPanel({
     void save({ ...show, cues: withPlaylistTimes(cues) });
   }
 
+  /** A playlist song's own level (dB on top of the master volume), or none to follow the master. */
+  function saveGain(trackNumber: number, gainDb: number | undefined) {
+    if (!show) return;
+    const cues = show.cues.map((c) => {
+      if (c.trackNumber !== trackNumber) return c;
+      const { gainDb: _old, ...rest } = c;
+      return gainDb ? { ...rest, gainDb } : rest;
+    });
+    void save({ ...show, cues });
+  }
+
   /** A blank with no file: seconds of silence before the next song, or none to wait for Play. */
   function saveBreakLength(trackNumber: number, breakMs: number | undefined) {
     if (!show) return;
@@ -1992,6 +2004,16 @@ function CueControlPanel({
                               label={label}
                               disabled={!connected || draft !== null}
                               onChange={(ms) => saveBreakLength(cue.trackNumber, ms)}
+                            />
+                          </div>
+                        )}
+                        {playlist && cue.file && (
+                          <div className="w-full sm:pl-[86px]">
+                            <TrackGainField
+                              valueDb={cue.gainDb}
+                              onChange={(gainDb) => saveGain(cue.trackNumber, gainDb)}
+                              label={label}
+                              disabled={!connected || draft !== null}
                             />
                           </div>
                         )}

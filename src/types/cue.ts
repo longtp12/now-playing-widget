@@ -34,6 +34,11 @@ export interface Cue {
    * by itself. Missing: the blank waits for Play.
    */
   breakMs?: number;
+  /**
+   * Playlist cues with a file: a level trim for this song, in dB, applied on top of the
+   * player's master volume. Missing (or 0): the song plays at the master volume.
+   */
+  gainDb?: number;
 }
 
 /**

@@ -29,6 +29,7 @@ import {
 } from '../lib/cueSheet';
 import type { CueTransition } from '../types/cue';
 import { CueTransitionPicker } from './CueTransitionPicker';
+import { TrackGainField } from './TrackGainField';
 import { MEDIA_FILE_ACCEPT, isMediaFile } from '../lib/videoChapters';
 import { FIELD, FIELD_BASE, GHOST_BUTTON, SceneSelect } from './cuePanelUi';
 
@@ -191,7 +192,14 @@ function SortablePlaylistRow({
         />
         <span className="flex w-10 shrink-0 justify-end font-mono text-xs text-[#888] sm:hidden">{length}</span>
       </div>
-      <div className="col-span-2 col-start-2 sm:col-span-4">
+      <div className="col-span-2 col-start-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 sm:col-span-4">
+        {!isBreak && (
+          <TrackGainField
+            valueDb={row.gainDb}
+            onChange={(gainDb) => onUpdate({ gainDb })}
+            label={row.title || `row ${i + 1}`}
+          />
+        )}
         {isBreak ? (
           <BreakLengthField
             valueMs={row.breakMs ?? null}

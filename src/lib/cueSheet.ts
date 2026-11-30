@@ -108,6 +108,9 @@ const DURATION_REM = /^REM\s+DURATION\s+(\d+)$/i;
 /** `REM TRANSITION "crossfade 4000"` (or cold / gap 5000 / hold) inside a TRACK: how it leads into the next. */
 const TRANSITION_REM = /^REM\s+TRANSITION\s+(.+)$/i;
 
+/** `REM GAIN -3.5` inside a TRACK: the song's level trim in dB (see `Cue.gainDb`). */
+const GAIN_REM = /^REM\s+GAIN\s+([+-]?\d+(?:\.\d+)?)$/i;
+
 function unquote(value: string): string {
   const trimmed = value.trim();
   return trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')
@@ -127,6 +130,7 @@ interface DraftCue {
   file?: CueFile;
   next?: CueTransition;
   breakMs?: number;
+  gainDb?: number;
 }
 
 /** Sorts by start time, drops (and reports) cues that share a start time, and numbers from 1. */
@@ -159,6 +163,7 @@ function finalize(drafts: DraftCue[], album: string, errors: CueParseError[], li
     ...(d.file ? { file: d.file } : {}),
     ...(d.next ? { next: d.next } : {}),
     ...(d.breakMs ? { breakMs: d.breakMs } : {}),
+    ...(d.file && d.gainDb ? { gainDb: d.gainDb } : {}),
   }));
 }
 
@@ -193,6 +198,7 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
     filePath: string | null;
     fileDurationMs: number | null;
     next: CueTransition | null;
+    gainDb: number | undefined;
     index00: number | null;
     index01: number | null;
   } | null = null;
@@ -216,6 +222,7 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
           ? { file: { path: track.filePath, durationMs: track.fileDurationMs } }
           : {}),
         ...(track.next ? { next: track.next } : {}),
+        ...(track.gainDb ? { gainDb: track.gainDb } : {}),
         ...(track.blank && !track.filePath && track.fileDurationMs
           ? { breakMs: Math.min(track.fileDurationMs, MAX_BREAK_MS) }
           : {}),
@@ -252,6 +259,11 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
       track.next = parseTransition(unquote(transitionMatch[1]));
       return;
     }
+    const gainMatch = GAIN_REM.exec(line);
+    if (gainMatch && track) {
+      track.gainDb = toGainDb(Number(gainMatch[1]));
+      return;
+    }
     const durationMatch = DURATION_REM.exec(line);
     if (durationMatch && track && Number(durationMatch[1]) > 0) {
       track.fileDurationMs = Number(durationMatch[1]);
@@ -286,6 +298,7 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
         filePath: null,
         fileDurationMs: null,
         next: null,
+        gainDb: undefined,
         index00: null,
         index01: null,
       };
@@ -442,6 +455,7 @@ export function formatCueSheet(name: string, cues: Cue[], players: ReadonlyArray
       lines.push(`    REM FILE ${cueField(cue.file.path)}`);
       lines.push(`    REM DURATION ${Math.round(cue.file.durationMs)}`);
       if (cue.next) lines.push(`    REM TRANSITION ${cueField(formatTransition(cue.next))}`);
+      if (cue.gainDb) lines.push(`    REM GAIN ${cue.gainDb}`);
     } else if (cue.blank && cue.breakMs) {
       lines.push(`    REM DURATION ${Math.round(cue.breakMs)}`);
     }
@@ -594,6 +608,8 @@ export interface CueDraftRow {
   next?: CueTransition;
   /** Playlist blanks with no file: seconds of silence before the next song, or none to wait for Play. */
   breakMs?: number;
+  /** Playlist rows with a file: the song's level trim in dB (see `Cue.gainDb`). */
+  gainDb?: number;
 }
 
 let nextDraftRowId = 0;
@@ -627,6 +643,7 @@ export function cuesToDraftRows(cues: Cue[]): CueDraftRow[] {
       ...(cue.file ? { file: { ...cue.file } } : {}),
       ...(cue.next ? { next: { ...cue.next } } : {}),
       ...(cue.breakMs ? { breakMs: cue.breakMs } : {}),
+      ...(cue.gainDb ? { gainDb: cue.gainDb } : {}),
     }),
   );
 }
@@ -743,6 +760,7 @@ export function toCueShow(value: unknown): CueShow | null {
       blank,
       roles: toRoles(raw.roles, players),
       ...(kind === 'playlist' && file ? { file, next: toCueTransition(raw.next) ?? legacyNext } : {}),
+      ...(kind === 'playlist' && file && toGainDb(raw.gainDb) ? { gainDb: toGainDb(raw.gainDb) } : {}),
       ...(kind === 'playlist' && !file && blank && toBreakMs(raw.breakMs) ? { breakMs: toBreakMs(raw.breakMs) } : {}),
     });
   }
@@ -764,6 +782,21 @@ export function toCueShow(value: unknown): CueShow | null {
 export function toBreakMs(value: unknown): number | undefined {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined;
   return Math.min(Math.round(value), MAX_BREAK_MS);
+}
+
+export const MIN_GAIN_DB = -30;
+export const MAX_GAIN_DB = 12;
+
+/** A song's level trim in dB, rounded to 0.5 dB and clamped; undefined when missing or 0 (the master volume). */
+export function toGainDb(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  const db = Math.min(Math.max(Math.round(value * 2) / 2, MIN_GAIN_DB), MAX_GAIN_DB);
+  return db === 0 ? undefined : db;
+}
+
+/** The gain multiplier for a trim in dB (1 for none). */
+export function gainFromDb(db: number | undefined): number {
+  return db ? 10 ** (db / 20) : 1;
 }
 
 function toCueFile(value: unknown): CueFile | null {
@@ -996,6 +1029,7 @@ export function playlistRowsToCues(
       roles: cleanRoles(row.roles, players),
       file: { path, durationMs },
       next: toCueTransition(row.next) ?? DEFAULT_TRANSITION,
+      ...(toGainDb(row.gainDb) ? { gainDb: toGainDb(row.gainDb) } : {}),
     });
   }
   return { cues: withPlaylistTimes(cues), problems };

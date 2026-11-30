@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type OBSWebSocket from 'obs-websocket-js';
 import type { OBSRequestTypes } from 'obs-websocket-js';
-import { cueIndexForPath, isBreakCue, isPlaylistShow, playlistPosition, samePath, withPlaylistTimes } from '../lib/cueSheet';
+import {
+  cueIndexForPath,
+  gainFromDb,
+  isBreakCue,
+  isPlaylistShow,
+  playlistPosition,
+  samePath,
+  withPlaylistTimes,
+} from '../lib/cueSheet';
 import { AudioEngine, DEFAULT_SAMPLE_RATE, SAMPLE_RATES, type SampleRate } from '../lib/audioEngine';
 import { findInFolder, readFromFolder, type FolderIndex } from '../lib/musicFolder';
 import {
@@ -266,6 +274,23 @@ export function usePlaylistPlayer({
     return engine;
   }, []);
 
+  /** The level trim (`Cue.gainDb`) of the song at `path`, as a gain multiplier. */
+  const trimFor = useCallback((path: string, hint: number): number => {
+    const list = stateRef.current.cues;
+    return gainFromDb(list[cueIndexForPath(list, path, hint)]?.gainDb);
+  }, []);
+
+  // A song's level changed in the cue sheet: the playing song (and the next one, if it's
+  // already on the clock) glides to it right away.
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const cur = curRef.current;
+    if (cur?.path) engine.setTrim(cur.ch, trimFor(cur.path, cur.index));
+    const plan = planRef.current;
+    if (plan?.armed) engine.setTrim(plan.ch, trimFor(plan.path, plan.index));
+  }, [cues, trimFor]);
+
   // Timers on the audio clock. Background tabs slow plain timers, so these use worker
   // timers; while paused the clock stops, so they're cancelled and set again on resume.
   const armTimer = useCallback((timer: Timer) => {
@@ -444,8 +469,14 @@ export function usePlaylistPlayer({
         if (plan.kind === 'crossfade') fadeSec = Math.max(0.2, fadeSec - (engine.now - startCtx));
         startCtx = engine.now + 0.02;
       }
-      engine.play(plan.ch, buffer, 0, startCtx, plan.kind === 'crossfade' ? fadeSec : 0, () =>
-        background(() => songEnded(gen, plan.index), "Couldn't start the next song"),
+      engine.play(
+        plan.ch,
+        buffer,
+        0,
+        startCtx,
+        plan.kind === 'crossfade' ? fadeSec : 0,
+        () => background(() => songEnded(gen, plan.index), "Couldn't start the next song"),
+        trimFor(plan.path, plan.index),
       );
       if (plan.kind === 'crossfade' && cur) engine.fadeOut(cur.ch, startCtx, fadeSec);
       plan.armed = true;
@@ -462,7 +493,7 @@ export function usePlaylistPlayer({
         }, "Couldn't start the next song");
       });
     },
-    [getEngine, loadBuffer, background, songEnded, at, setWait, publishNow, fixDuration],
+    [getEngine, loadBuffer, background, songEnded, at, setWait, publishNow, fixDuration, trimFor],
   );
 
   /** Plans how the playing song leads into the next one and preloads it. */
@@ -555,11 +586,11 @@ export function usePlaylistPlayer({
       if (play) await engine.resume();
       const onEnded = () => background(() => songEnded(gen, index), "Couldn't start the next song");
       if (blend && prev) {
-        engine.play(ch, buffer, offsetSec, engine.now, fadeSec, onEnded);
+        engine.play(ch, buffer, offsetSec, engine.now, fadeSec, onEnded, gainFromDb(cue.gainDb));
         engine.fadeOut(prev.ch, engine.now, fadeSec);
       } else {
         engine.stopAll();
-        engine.play(ch, buffer, offsetSec, engine.now, 0, onEnded);
+        engine.play(ch, buffer, offsetSec, engine.now, 0, onEnded, gainFromDb(cue.gainDb));
       }
       curRef.current = { index, path: cue.file.path, ch };
       modeRef.current = play ? 'playing' : 'paused';
