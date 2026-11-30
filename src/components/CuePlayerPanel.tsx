@@ -1,4 +1,4 @@
-import { AudioLines, FolderOpen, KeyRound, TriangleAlert, Volume2 } from 'lucide-react';
+import { AudioLines, FolderOpen, KeyRound, LoaderCircle, TriangleAlert, Volume2 } from 'lucide-react';
 import { SAMPLE_RATES, type SampleRate } from '../lib/audioEngine';
 import type { MusicFolder } from '../hooks/useMusicFolder';
 import type { PlaylistPlayer } from '../hooks/usePlaylistPlayer';
@@ -31,14 +31,14 @@ export function MusicFolderPicker({ folder }: { readonly folder: MusicFolder }) 
             'No music folder yet'
           )}
         </span>
-        <button type="button" onClick={() => void folder.pick()} className={GHOST_BUTTON}>
+        <button type="button" disabled={folder.busy} onClick={() => void folder.pick()} className={GHOST_BUTTON}>
           <FolderOpen size={14} />
           {folder.name ? 'Change' : 'Choose music folder'}
         </button>
         {folder.needsAccess && (
-          <button type="button" onClick={() => void folder.grant()} className={PRIMARY_BUTTON}>
-            <KeyRound size={14} />
-            Allow access
+          <button type="button" disabled={folder.busy} onClick={() => void folder.grant()} className={PRIMARY_BUTTON}>
+            {folder.busy ? <LoaderCircle size={14} className="animate-spin" /> : <KeyRound size={14} />}
+            {folder.busy ? 'Waiting for the browser…' : 'Allow access'}
           </button>
         )}
       </div>

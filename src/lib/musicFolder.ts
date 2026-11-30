@@ -9,10 +9,11 @@
 type PermissionMode = { mode: 'read' };
 interface DirectoryHandle extends FileSystemDirectoryHandle {
   queryPermission(options: PermissionMode): Promise<PermissionState>;
-  requestPermission(options: PermissionMode): Promise<PermissionState>;
   values(): AsyncIterableIterator<FileSystemDirectoryHandle | FileSystemFileHandle>;
 }
-type PickerWindow = Window & { showDirectoryPicker?: (options?: { id?: string; mode?: 'read' }) => Promise<DirectoryHandle> };
+type PickerWindow = Window & {
+  showDirectoryPicker?: (options?: { id?: string; mode?: 'read'; startIn?: FileSystemHandle }) => Promise<DirectoryHandle>;
+};
 
 const DB_NAME = 'now-playing-widget';
 const STORE = 'handles';
@@ -48,7 +49,7 @@ async function withStore<T>(mode: IDBTransactionMode, fn: (store: IDBObjectStore
   }
 }
 
-/** The folder picked on an earlier visit, or null. Access may still need `requestFolderAccess`. */
+/** The folder picked on an earlier visit, or null. Reading it may first need the folder picked again (`useMusicFolder` grant). */
 export async function loadMusicFolder(): Promise<DirectoryHandle | null> {
   try {
     const handle = await withStore<unknown>('readonly', (s) => s.get(KEY));
@@ -59,11 +60,14 @@ export async function loadMusicFolder(): Promise<DirectoryHandle | null> {
   }
 }
 
-/** Opens the folder picker (must run from a click) and remembers the choice. */
-export async function pickMusicFolder(): Promise<DirectoryHandle> {
+/**
+ * Opens the folder picker (must run from a click) and remembers the choice. `startIn`
+ * opens it at that folder, so picking the same one again is a single click.
+ */
+export async function pickMusicFolder(startIn?: DirectoryHandle): Promise<DirectoryHandle> {
   const picker = (window as PickerWindow).showDirectoryPicker;
   if (!picker) throw new Error('This browser can’t open a folder. Use Chrome or Edge for the control panel.');
-  const handle = await picker({ id: 'music-folder', mode: 'read' });
+  const handle = await picker({ id: 'music-folder', mode: 'read', ...(startIn ? { startIn } : {}) });
   await withStore('readwrite', (s) => s.put(handle, KEY)).catch((err: unknown) =>
     console.error('[musicFolder] storing the folder failed:', err),
   );
@@ -72,12 +76,6 @@ export async function pickMusicFolder(): Promise<DirectoryHandle> {
 
 export async function folderPermission(handle: DirectoryHandle): Promise<PermissionState> {
   return handle.queryPermission({ mode: 'read' });
-}
-
-/** Asks for read access again (must run from a click). */
-export async function requestFolderAccess(handle: DirectoryHandle): Promise<boolean> {
-  if ((await handle.queryPermission({ mode: 'read' })) === 'granted') return true;
-  return (await handle.requestPermission({ mode: 'read' })) === 'granted';
 }
 
 export type MusicFolderHandle = DirectoryHandle;

@@ -5,7 +5,6 @@ import {
   indexFolder,
   loadMusicFolder,
   pickMusicFolder,
-  requestFolderAccess,
   type FolderIndex,
   type MusicFolderHandle,
 } from '../lib/musicFolder';
@@ -17,12 +16,17 @@ export interface MusicFolder {
   name: string | null;
   /** A folder is picked but this visit hasn't been allowed to read it yet (needs a click). */
   needsAccess: boolean;
+  /** Waiting for the browser's access prompt or folder picker. */
+  busy: boolean;
   /** Every file in the folder, once it can be read. */
   index: FolderIndex | null;
   error: string | null;
   /** Opens the folder picker. Call from a click. */
   pick: () => Promise<void>;
-  /** Allows reading the stored folder again. Call from a click. */
+  /**
+   * Allows reading the stored folder again. Call from a click: it opens the folder picker
+   * at that folder, and picking it grants access.
+   */
   grant: () => Promise<boolean>;
   /** Reads the folder's file list again (after files were added to it). */
   refresh: () => Promise<FolderIndex | null>;
@@ -40,6 +44,7 @@ export function useMusicFolder(enabled: boolean): MusicFolder {
   const [permission, setPermission] = useState<PermissionState | null>(null);
   const [index, setIndex] = useState<FolderIndex | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const handleRef = useRef<MusicFolderHandle | null>(null);
 
   useEffect(() => {
@@ -77,36 +82,65 @@ export function useMusicFolder(enabled: boolean): MusicFolder {
     else setIndex(null);
   }, [handle, permission, refresh]);
 
+  /** Opens the picker (at `startIn` if given) and switches to the chosen folder. */
+  const choose = useCallback(async (startIn?: MusicFolderHandle): Promise<boolean> => {
+    const h = await pickMusicFolder(startIn);
+    handleRef.current = h;
+    setHandle(h);
+    const state = await folderPermission(h);
+    setPermission(state);
+    return state === 'granted';
+  }, []);
+
   const pick = useCallback(async () => {
     setError(null);
+    setBusy(true);
     try {
-      const h = await pickMusicFolder();
-      handleRef.current = h;
-      setHandle(h);
-      setPermission(await folderPermission(h));
+      await choose(handleRef.current ?? undefined);
     } catch (err) {
       setError(describe(err, "Couldn't open that folder"));
+    } finally {
+      setBusy(false);
     }
-  }, []);
+  }, [choose]);
 
   const grant = useCallback(async () => {
     const h = handleRef.current;
-    if (!h) return false;
-    try {
-      const ok = await requestFolderAccess(h);
-      setPermission(ok ? 'granted' : 'denied');
-      if (!ok) setError(`Reading “${h.name}” wasn't allowed. Click Allow when the browser asks.`);
-      return ok;
-    } catch (err) {
-      setError(describe(err, `Couldn't get access to “${h.name}”`));
+    if (!h) {
+      setError('Choose the music folder first');
       return false;
     }
-  }, []);
+    setError(null);
+    setBusy(true);
+    try {
+      if ((await folderPermission(h)) === 'granted') {
+        setPermission('granted');
+        return true;
+      }
+      // Not requestPermission(): Chrome can accept that request without ever showing its
+      // prompt, and the page can't cancel it, so it waits forever. Picking the folder
+      // again always grants access, and the picker opens right at it.
+      if (await choose(h)) return true;
+      setError(`Reading “${h.name}” wasn't allowed. Pick the folder again and allow it.`);
+      return false;
+    } catch (err) {
+      console.warn('[useMusicFolder] getting folder access failed:', err);
+      setError(
+        err instanceof DOMException && err.name === 'AbortError'
+          ? `Access to “${h.name}” is still off. Click Allow access and select the folder.`
+          : (describe(err, `Couldn't get access to “${h.name}”`) ?? null),
+      );
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }, [choose]);
 
   return {
     supported: canPickFolders(),
     name: handle?.name ?? null,
     needsAccess: handle !== null && permission !== 'granted',
+    busy,
     index,
     error,
     pick,
