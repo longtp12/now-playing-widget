@@ -112,7 +112,7 @@ import { BreakLengthField, CuePlaylistEditor } from '../components/CuePlaylistEd
 import { CuePlayerPanel, MusicFolderPicker } from '../components/CuePlayerPanel';
 import { CueProgressBar } from '../components/CueProgressBar';
 import { CueTransitionPicker } from '../components/CueTransitionPicker';
-import { TrackGainField } from '../components/TrackGainField';
+import { SongVolumeField } from '../components/SongVolumeField';
 import {
   ARMED_BUTTON,
   CopyField,
@@ -1189,13 +1189,13 @@ function CueControlPanel({
     void save({ ...show, cues: withPlaylistTimes(cues) });
   }
 
-  /** A playlist song's own level (dB on top of the master volume), or none to follow the master. */
-  function saveGain(trackNumber: number, gainDb: number | undefined) {
+  /** A playlist song's own fader (0–1, replacing the master volume), or none to follow the master. */
+  function saveSongVolume(trackNumber: number, volume: number | undefined) {
     if (!show) return;
     const cues = show.cues.map((c) => {
       if (c.trackNumber !== trackNumber) return c;
-      const { gainDb: _old, ...rest } = c;
-      return gainDb ? { ...rest, gainDb } : rest;
+      const { volume: _old, ...rest } = c;
+      return volume === undefined ? rest : { ...rest, volume };
     });
     void save({ ...show, cues });
   }
@@ -1769,6 +1769,7 @@ function CueControlPanel({
                   scenesKnown={connected}
                   onChange={(rows) => setDraft((d) => d && { ...d, rows })}
                   onAddFiles={mode === 'host' ? addSongFiles : undefined}
+                  masterVolume={playlistPlayer?.volume}
                 />
               ) : viewMode === 'cue' ? (
                 <CueSheetEditor
@@ -2009,10 +2010,11 @@ function CueControlPanel({
                         )}
                         {playlist && cue.file && (
                           <div className="w-full sm:pl-[86px]">
-                            <TrackGainField
-                              valueDb={cue.gainDb}
-                              onChange={(gainDb) => saveGain(cue.trackNumber, gainDb)}
+                            <SongVolumeField
+                              value={cue.volume}
+                              onChange={(volume) => saveSongVolume(cue.trackNumber, volume)}
                               label={label}
+                              masterVolume={playlistPlayer?.volume}
                               disabled={!connected || draft !== null}
                             />
                           </div>

@@ -108,8 +108,8 @@ const DURATION_REM = /^REM\s+DURATION\s+(\d+)$/i;
 /** `REM TRANSITION "crossfade 4000"` (or cold / gap 5000 / hold) inside a TRACK: how it leads into the next. */
 const TRANSITION_REM = /^REM\s+TRANSITION\s+(.+)$/i;
 
-/** `REM GAIN -3.5` inside a TRACK: the song's level trim in dB (see `Cue.gainDb`). */
-const GAIN_REM = /^REM\s+GAIN\s+([+-]?\d+(?:\.\d+)?)$/i;
+/** `REM VOLUME 80` inside a TRACK: the song's own fader in percent (see `Cue.volume`). */
+const VOLUME_REM = /^REM\s+VOLUME\s+(\d+(?:\.\d+)?)$/i;
 
 function unquote(value: string): string {
   const trimmed = value.trim();
@@ -130,7 +130,7 @@ interface DraftCue {
   file?: CueFile;
   next?: CueTransition;
   breakMs?: number;
-  gainDb?: number;
+  volume?: number;
 }
 
 /** Sorts by start time, drops (and reports) cues that share a start time, and numbers from 1. */
@@ -163,7 +163,7 @@ function finalize(drafts: DraftCue[], album: string, errors: CueParseError[], li
     ...(d.file ? { file: d.file } : {}),
     ...(d.next ? { next: d.next } : {}),
     ...(d.breakMs ? { breakMs: d.breakMs } : {}),
-    ...(d.file && d.gainDb ? { gainDb: d.gainDb } : {}),
+    ...(d.file && d.volume !== undefined ? { volume: d.volume } : {}),
   }));
 }
 
@@ -198,7 +198,7 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
     filePath: string | null;
     fileDurationMs: number | null;
     next: CueTransition | null;
-    gainDb: number | undefined;
+    volume: number | undefined;
     index00: number | null;
     index01: number | null;
   } | null = null;
@@ -222,7 +222,7 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
           ? { file: { path: track.filePath, durationMs: track.fileDurationMs } }
           : {}),
         ...(track.next ? { next: track.next } : {}),
-        ...(track.gainDb ? { gainDb: track.gainDb } : {}),
+        ...(track.volume !== undefined ? { volume: track.volume } : {}),
         ...(track.blank && !track.filePath && track.fileDurationMs
           ? { breakMs: Math.min(track.fileDurationMs, MAX_BREAK_MS) }
           : {}),
@@ -259,9 +259,9 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
       track.next = parseTransition(unquote(transitionMatch[1]));
       return;
     }
-    const gainMatch = GAIN_REM.exec(line);
-    if (gainMatch && track) {
-      track.gainDb = toGainDb(Number(gainMatch[1]));
+    const volumeMatch = VOLUME_REM.exec(line);
+    if (volumeMatch && track) {
+      track.volume = toSongVolume(Number(volumeMatch[1]) / 100);
       return;
     }
     const durationMatch = DURATION_REM.exec(line);
@@ -298,7 +298,7 @@ function parseStandardCue(lines: string[]): ParsedCueSheet {
         filePath: null,
         fileDurationMs: null,
         next: null,
-        gainDb: undefined,
+        volume: undefined,
         index00: null,
         index01: null,
       };
@@ -455,7 +455,7 @@ export function formatCueSheet(name: string, cues: Cue[], players: ReadonlyArray
       lines.push(`    REM FILE ${cueField(cue.file.path)}`);
       lines.push(`    REM DURATION ${Math.round(cue.file.durationMs)}`);
       if (cue.next) lines.push(`    REM TRANSITION ${cueField(formatTransition(cue.next))}`);
-      if (cue.gainDb) lines.push(`    REM GAIN ${cue.gainDb}`);
+      if (cue.volume !== undefined) lines.push(`    REM VOLUME ${Math.round(cue.volume * 100)}`);
     } else if (cue.blank && cue.breakMs) {
       lines.push(`    REM DURATION ${Math.round(cue.breakMs)}`);
     }
@@ -608,8 +608,8 @@ export interface CueDraftRow {
   next?: CueTransition;
   /** Playlist blanks with no file: seconds of silence before the next song, or none to wait for Play. */
   breakMs?: number;
-  /** Playlist rows with a file: the song's level trim in dB (see `Cue.gainDb`). */
-  gainDb?: number;
+  /** Playlist rows with a file: the song's own fader, 0–1 (see `Cue.volume`). Missing: follows the master. */
+  volume?: number;
 }
 
 let nextDraftRowId = 0;
@@ -643,7 +643,7 @@ export function cuesToDraftRows(cues: Cue[]): CueDraftRow[] {
       ...(cue.file ? { file: { ...cue.file } } : {}),
       ...(cue.next ? { next: { ...cue.next } } : {}),
       ...(cue.breakMs ? { breakMs: cue.breakMs } : {}),
-      ...(cue.gainDb ? { gainDb: cue.gainDb } : {}),
+      ...(cue.volume !== undefined ? { volume: cue.volume } : {}),
     }),
   );
 }
@@ -760,7 +760,7 @@ export function toCueShow(value: unknown): CueShow | null {
       blank,
       roles: toRoles(raw.roles, players),
       ...(kind === 'playlist' && file ? { file, next: toCueTransition(raw.next) ?? legacyNext } : {}),
-      ...(kind === 'playlist' && file && toGainDb(raw.gainDb) ? { gainDb: toGainDb(raw.gainDb) } : {}),
+      ...(kind === 'playlist' && file && toSongVolume(raw.volume) !== undefined ? { volume: toSongVolume(raw.volume) } : {}),
       ...(kind === 'playlist' && !file && blank && toBreakMs(raw.breakMs) ? { breakMs: toBreakMs(raw.breakMs) } : {}),
     });
   }
@@ -784,19 +784,10 @@ export function toBreakMs(value: unknown): number | undefined {
   return Math.min(Math.round(value), MAX_BREAK_MS);
 }
 
-export const MIN_GAIN_DB = -30;
-export const MAX_GAIN_DB = 12;
-
-/** A song's level trim in dB, rounded to 0.5 dB and clamped; undefined when missing or 0 (the master volume). */
-export function toGainDb(value: unknown): number | undefined {
+/** A song's own fader (`Cue.volume`), clamped to 0–1 and rounded to 1 %; undefined when unreadable. */
+export function toSongVolume(value: unknown): number | undefined {
   if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
-  const db = Math.min(Math.max(Math.round(value * 2) / 2, MIN_GAIN_DB), MAX_GAIN_DB);
-  return db === 0 ? undefined : db;
-}
-
-/** The gain multiplier for a trim in dB (1 for none). */
-export function gainFromDb(db: number | undefined): number {
-  return db ? 10 ** (db / 20) : 1;
+  return Math.round(Math.min(Math.max(value, 0), 1) * 100) / 100;
 }
 
 function toCueFile(value: unknown): CueFile | null {
@@ -1029,7 +1020,7 @@ export function playlistRowsToCues(
       roles: cleanRoles(row.roles, players),
       file: { path, durationMs },
       next: toCueTransition(row.next) ?? DEFAULT_TRANSITION,
-      ...(toGainDb(row.gainDb) ? { gainDb: toGainDb(row.gainDb) } : {}),
+      ...(toSongVolume(row.volume) !== undefined ? { volume: toSongVolume(row.volume) } : {}),
     });
   }
   return { cues: withPlaylistTimes(cues), problems };

@@ -3,7 +3,6 @@ import type OBSWebSocket from 'obs-websocket-js';
 import type { OBSRequestTypes } from 'obs-websocket-js';
 import {
   cueIndexForPath,
-  gainFromDb,
   isBreakCue,
   isPlaylistShow,
   playlistPosition,
@@ -274,22 +273,22 @@ export function usePlaylistPlayer({
     return engine;
   }, []);
 
-  /** The level trim (`Cue.gainDb`) of the song at `path`, as a gain multiplier. */
-  const trimFor = useCallback((path: string, hint: number): number => {
+  /** The own fader (`Cue.volume`) of the song at `path`, or null when it follows the master. */
+  const ownVolumeFor = useCallback((path: string, hint: number): number | null => {
     const list = stateRef.current.cues;
-    return gainFromDb(list[cueIndexForPath(list, path, hint)]?.gainDb);
+    return list[cueIndexForPath(list, path, hint)]?.volume ?? null;
   }, []);
 
-  // A song's level changed in the cue sheet: the playing song (and the next one, if it's
-  // already on the clock) glides to it right away.
+  // A song's fader changed (or was turned on or off) in the cue sheet: the playing song
+  // (and the next one, if it's already on the clock) glides to it right away.
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
     const cur = curRef.current;
-    if (cur?.path) engine.setTrim(cur.ch, trimFor(cur.path, cur.index));
+    if (cur?.path) engine.setOwnVolume(cur.ch, ownVolumeFor(cur.path, cur.index));
     const plan = planRef.current;
-    if (plan?.armed) engine.setTrim(plan.ch, trimFor(plan.path, plan.index));
-  }, [cues, trimFor]);
+    if (plan?.armed) engine.setOwnVolume(plan.ch, ownVolumeFor(plan.path, plan.index));
+  }, [cues, ownVolumeFor]);
 
   // Timers on the audio clock. Background tabs slow plain timers, so these use worker
   // timers; while paused the clock stops, so they're cancelled and set again on resume.
@@ -476,7 +475,7 @@ export function usePlaylistPlayer({
         startCtx,
         plan.kind === 'crossfade' ? fadeSec : 0,
         () => background(() => songEnded(gen, plan.index), "Couldn't start the next song"),
-        trimFor(plan.path, plan.index),
+        ownVolumeFor(plan.path, plan.index),
       );
       if (plan.kind === 'crossfade' && cur) engine.fadeOut(cur.ch, startCtx, fadeSec);
       plan.armed = true;
@@ -493,7 +492,7 @@ export function usePlaylistPlayer({
         }, "Couldn't start the next song");
       });
     },
-    [getEngine, loadBuffer, background, songEnded, at, setWait, publishNow, fixDuration, trimFor],
+    [getEngine, loadBuffer, background, songEnded, at, setWait, publishNow, fixDuration, ownVolumeFor],
   );
 
   /** Plans how the playing song leads into the next one and preloads it. */
@@ -586,11 +585,11 @@ export function usePlaylistPlayer({
       if (play) await engine.resume();
       const onEnded = () => background(() => songEnded(gen, index), "Couldn't start the next song");
       if (blend && prev) {
-        engine.play(ch, buffer, offsetSec, engine.now, fadeSec, onEnded, gainFromDb(cue.gainDb));
+        engine.play(ch, buffer, offsetSec, engine.now, fadeSec, onEnded, cue.volume ?? null);
         engine.fadeOut(prev.ch, engine.now, fadeSec);
       } else {
         engine.stopAll();
-        engine.play(ch, buffer, offsetSec, engine.now, 0, onEnded, gainFromDb(cue.gainDb));
+        engine.play(ch, buffer, offsetSec, engine.now, 0, onEnded, cue.volume ?? null);
       }
       curRef.current = { index, path: cue.file.path, ch };
       modeRef.current = play ? 'playing' : 'paused';

@@ -35,10 +35,10 @@ export interface Cue {
    */
   breakMs?: number;
   /**
-   * Playlist cues with a file: a level trim for this song, in dB, applied on top of the
-   * player's master volume. Missing (or 0): the song plays at the master volume.
+   * Playlist cues with a file: this song's own fader, 0–1 like the master volume, which it
+   * replaces (the master doesn't scale it). Missing: the song follows the master volume.
    */
-  gainDb?: number;
+  volume?: number;
 }
 
 /**

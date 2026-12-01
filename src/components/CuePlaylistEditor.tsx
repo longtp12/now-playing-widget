@@ -29,7 +29,7 @@ import {
 } from '../lib/cueSheet';
 import type { CueTransition } from '../types/cue';
 import { CueTransitionPicker } from './CueTransitionPicker';
-import { TrackGainField } from './TrackGainField';
+import { SongVolumeField } from './SongVolumeField';
 import { MEDIA_FILE_ACCEPT, isMediaFile } from '../lib/videoChapters';
 import { FIELD, FIELD_BASE, GHOST_BUTTON, SceneSelect } from './cuePanelUi';
 
@@ -58,6 +58,8 @@ interface PlaylistRowProps {
   readonly missing: boolean;
   readonly onUpdate: (fields: Partial<CueDraftRow>) => void;
   readonly onRemove: () => void;
+  /** Where a song's own fader starts when it's turned on. */
+  readonly masterVolume: number | undefined;
 }
 
 function SortablePlaylistRow({
@@ -73,6 +75,7 @@ function SortablePlaylistRow({
   missing,
   onUpdate,
   onRemove,
+  masterVolume,
 }: PlaylistRowProps) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
     id: row.id,
@@ -194,10 +197,11 @@ function SortablePlaylistRow({
       </div>
       <div className="col-span-2 col-start-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 sm:col-span-4">
         {!isBreak && (
-          <TrackGainField
-            valueDb={row.gainDb}
-            onChange={(gainDb) => onUpdate({ gainDb })}
+          <SongVolumeField
+            value={row.volume}
+            onChange={(volume) => onUpdate({ volume })}
             label={row.title || `row ${i + 1}`}
+            masterVolume={masterVolume}
           />
         )}
         {isBreak ? (
@@ -294,6 +298,8 @@ export interface CuePlaylistEditorProps {
    * browser can't see the streamer's music folder.
    */
   readonly onAddFiles?: (files: File[]) => void;
+  /** The player's master volume, where a song's own fader starts when it's turned on. */
+  readonly masterVolume?: number;
 }
 
 /**
@@ -309,6 +315,7 @@ export function CuePlaylistEditor({
   scenesKnown,
   onChange,
   onAddFiles,
+  masterVolume,
 }: CuePlaylistEditorProps) {
   const { problems, cues } = playlistRowsToCues(rows);
   const [allNext, setAllNext] = useState<CueTransition>(DEFAULT_TRANSITION);
@@ -392,6 +399,7 @@ export function CuePlaylistEditor({
                 missing={Boolean(row.file?.path && missing?.has(row.file.path))}
                 onUpdate={(fields) => update(row.id, fields)}
                 onRemove={() => onChange(rows.filter((r) => r.id !== row.id))}
+                masterVolume={masterVolume}
               />
             ))}
           </ol>
