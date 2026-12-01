@@ -4,6 +4,7 @@ import {
   activeEvents,
   findTrack,
   nextChangeMs,
+  shownTracks,
   SUBTITLE_STYLE_RANGES,
   subtitleEventKey as eventKey,
   toSubtitleStyle,
@@ -44,7 +45,7 @@ function readParams(search: string = window.location.search): OverlayParams {
 
 /**
  * `/cue/subtitles`: a transparent browser source showing the show video's subtitles, in step
- * with the OBS Media Source. The subtitles are ripped and stored in OBS by /cue/control; the
+ * with the OBS Media Source, or in a playlist show each song's own subtitle file. The subtitles are ripped and stored in OBS by /cue/control; the
  * video position comes from OBS the same way as for the other cue overlays.
  *
  * URL: `?track=en&pos=bottom&size=48&box=1&offset=0#obsPort=…&obsPassword=…`; the look comes
@@ -53,13 +54,18 @@ function readParams(search: string = window.location.search): OverlayParams {
 export function CueSubtitlesOverlay() {
   const [conn] = useState(() => readObsConnection());
   const [params] = useState(() => readParams());
-  const { status, error, mediaError, media, subtitles } = useObs(conn, {
+  const { status, error, mediaError, media, subtitles, show } = useObs(conn, {
     subtitles: true,
     mediaPollMs: MEDIA_POLL_MS,
     driftMs: DRIFT_MS,
   });
 
-  const track = useMemo(() => (subtitles ? findTrack(subtitles.tracks, params.track) : null), [subtitles, params.track]);
+  // Playlist subtitles depend on the song order, so they follow the show's cues.
+  const cues = subtitles?.songs ? show?.cues : undefined;
+  const track = useMemo(
+    () => (subtitles ? findTrack(shownTracks(subtitles, cues), params.track) : null),
+    [subtitles, cues, params.track],
+  );
   const hidden = useMemo(
     () => new Set(track && subtitles ? (subtitles.hiddenStyles[track.id] ?? []) : []),
     [subtitles, track],

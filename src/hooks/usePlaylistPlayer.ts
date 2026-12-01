@@ -11,6 +11,7 @@ import {
 } from '../lib/cueSheet';
 import { AudioEngine, DEFAULT_SAMPLE_RATE, SAMPLE_RATES, type SampleRate } from '../lib/audioEngine';
 import { findInFolder, readFromFolder, type FolderIndex } from '../lib/musicFolder';
+import { setPersistentData } from '../lib/obsPersistentData';
 import {
   STOPPED,
   effectiveTransition,
@@ -228,7 +229,7 @@ export function usePlaylistPlayer({
       const obs = obsRef.current;
       if (!obs || !ownerRef.current) return;
       const value = next as unknown as OBSRequestTypes['SetPersistentData']['slotValue'];
-      await obs.call('SetPersistentData', { realm: REALM, slotName: PLAYER_SLOT, slotValue: value });
+      await setPersistentData(obs, REALM, PLAYER_SLOT, value);
       await obs.call('BroadcastCustomEvent', { eventData: { type: PLAYER_EVENT, state: value } });
     },
     [obsRef, setPlayer],
@@ -749,11 +750,7 @@ export function usePlaylistPlayer({
   const writeLock = useCallback(
     async (obs: OBSWebSocket, release = false) => {
       const lock = release ? {} : { owner: clientId, until: Date.now() + LOCK_TTL_MS };
-      await obs.call('SetPersistentData', {
-        realm: REALM,
-        slotName: FADER_SLOT,
-        slotValue: lock as unknown as OBSRequestTypes['SetPersistentData']['slotValue'],
-      });
+      await setPersistentData(obs, REALM, FADER_SLOT, lock);
     },
     [clientId],
   );

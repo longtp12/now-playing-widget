@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import OBSWebSocket, { OBSWebSocketError, type OBSRequestTypes } from 'obs-websocket-js';
+import OBSWebSocket, { OBSWebSocketError } from 'obs-websocket-js';
 import { isPlaylistShow, toCueShow, type ObsConnection } from '../lib/cueSheet';
 import { usePlaylistPlayer, type PlaylistPlayer, type PlaylistWait } from './usePlaylistPlayer';
 import { toCueRoom, type CueRoom } from '../lib/cueRemote';
 import { toCueSubtitles } from '../lib/subtitles';
+import { setPersistentData } from '../lib/obsPersistentData';
 import type { CueShow } from '../types/cue';
 import type { CueSubtitles } from '../types/subtitles';
 
@@ -22,6 +23,11 @@ const ROOM_CHANGED_EVENT = 'now-playing-widget/cue-room-changed';
 /** Subtitles for /cue/subtitles; a slot of their own so the other overlays never load them. */
 const SUBTITLES_SLOT = 'now-playing-widget.cueSubtitles';
 const SUBTITLES_CHANGED_EVENT = 'now-playing-widget/cue-subtitles-changed';
+
+/** How often the streamer's panel checks that OBS still has the show, invite and subtitles. */
+const HEAL_INTERVAL_MS = 5_000;
+/** A slot that reads back missing is read once more after this, in case the file was mid-write. */
+const HEAL_RECHECK_MS = 750;
 
 /** Input kinds that report a playback cursor: Media Source and VLC Video Source. */
 const MEDIA_INPUT_KINDS = new Set(['ffmpeg_source', 'vlc_source']);
@@ -84,6 +90,12 @@ export interface UseObsOptions {
    * only follow.
    */
   drivePlaylist?: boolean;
+  /**
+   * Put back the show, invite and subtitles if OBS loses them. obs-websocket can drop slots
+   * when another page's write overlaps one of this page's (see `setPersistentData`). Only
+   * the streamer's control panel sets this: it is the one that saved them.
+   */
+  heal?: boolean;
 }
 
 export interface UseObsResult {
@@ -196,6 +208,7 @@ export function useObs(
     mediaPollMs = MEDIA_POLL_MS,
     driftMs = DRIFT_MS,
     drivePlaylist = false,
+    heal = false,
   }: UseObsOptions = {},
 ): UseObsResult {
   const obsRef = useRef<OBSWebSocket | null>(null);
@@ -211,6 +224,12 @@ export function useObs(
   /** Polls the media status right away, so the panel reflects a command without waiting a tick. */
   const pollNowRef = useRef<() => void>(() => {});
 
+  // What this page holds, for restoring a slot OBS lost (`heal`).
+  const heldRef = useRef({ show, room, subtitles });
+  useEffect(() => {
+    heldRef.current = { show, room, subtitles };
+  }, [show, room, subtitles]);
+
   // ── Connection + show data ─────────────────────────────────────────────────
   useEffect(() => {
     const obs = new OBSWebSocket();
@@ -224,8 +243,9 @@ export function useObs(
       try {
         const { slotValue } = await obs.call('GetPersistentData', { realm: SHOW_REALM, slotName: SHOW_SLOT });
         if (cancelled) return;
-        setShow(toCueShow(slotValue));
         setShowLoaded(true);
+        if (keepHeld(slotValue, heldRef.current.show)) return;
+        setShow(toCueShow(slotValue));
       } catch (err) {
         console.error('[useObs] reading the cue show failed:', err);
       }
@@ -235,7 +255,7 @@ export function useObs(
       if (!trackRoom) return;
       try {
         const { slotValue } = await obs.call('GetPersistentData', { realm: SHOW_REALM, slotName: ROOM_SLOT });
-        if (!cancelled) setRoom(toCueRoom(slotValue));
+        if (!cancelled && !keepHeld(slotValue, heldRef.current.room)) setRoom(toCueRoom(slotValue));
       } catch (err) {
         console.error('[useObs] reading the remote invite failed:', err);
       }
@@ -245,11 +265,58 @@ export function useObs(
       if (!trackSubtitles) return;
       try {
         const { slotValue } = await obs.call('GetPersistentData', { realm: SHOW_REALM, slotName: SUBTITLES_SLOT });
-        if (!cancelled) setSubtitles(toCueSubtitles(slotValue));
+        if (!cancelled && !keepHeld(slotValue, heldRef.current.subtitles)) setSubtitles(toCueSubtitles(slotValue));
       } catch (err) {
         console.error('[useObs] reading the subtitles failed:', err);
       }
     }
+
+    /**
+     * A slot that is missing (not `{}`, which is how a removal is saved) while this page holds
+     * a value was lost by OBS, not removed: keep ours and put it back instead of dropping it.
+     */
+    function keepHeld(slotValue: unknown, held: unknown): boolean {
+      if (!heal || slotValue != null || held === null) return false;
+      void healSlots();
+      return true;
+    }
+
+    let healing = false;
+    async function slotMissing(slotName: string): Promise<boolean> {
+      const { slotValue } = await obs.call('GetPersistentData', { realm: SHOW_REALM, slotName });
+      return slotValue == null;
+    }
+    async function healSlots() {
+      if (!heal || healing || !isOpen) return;
+      healing = true;
+      try {
+        const slots = [
+          { slotName: SHOW_SLOT, what: 'show', type: SHOW_CHANGED_EVENT, held: () => heldRef.current.show },
+          ...(trackRoom
+            ? [{ slotName: ROOM_SLOT, what: 'invite', type: ROOM_CHANGED_EVENT, held: () => heldRef.current.room }]
+            : []),
+          ...(trackSubtitles
+            ? [{ slotName: SUBTITLES_SLOT, what: 'subtitles', type: SUBTITLES_CHANGED_EVENT, held: () => heldRef.current.subtitles }]
+            : []),
+        ];
+        for (const { slotName, what, type, held } of slots) {
+          if (held() === null || !(await slotMissing(slotName))) continue;
+          // A read can land while OBS is rewriting the file: only a slot still missing a moment later is lost.
+          await new Promise((resolve) => setTimeout(resolve, HEAL_RECHECK_MS));
+          const value = held();
+          if (cancelled || value === null || !(await slotMissing(slotName))) continue;
+          await setPersistentData(obs, SHOW_REALM, slotName, value);
+          console.warn(`[useObs] OBS lost the saved ${what}; restored it from this panel.`);
+          // Overlays that read the slot while it was missing re-read it.
+          await obs.call('BroadcastCustomEvent', { eventData: { type } });
+        }
+      } catch (err) {
+        console.error('[useObs] checking the saved show data failed:', err);
+      } finally {
+        healing = false;
+      }
+    }
+    const healTimer = heal ? setInterval(() => void healSlots(), HEAL_INTERVAL_MS) : undefined;
 
     function scheduleRetry() {
       clearTimeout(retryTimer);
@@ -299,11 +366,12 @@ export function useObs(
     return () => {
       cancelled = true;
       clearTimeout(retryTimer);
+      clearInterval(healTimer);
       obs.removeAllListeners();
       void obs.disconnect();
       if (obsRef.current === obs) obsRef.current = null;
     };
-  }, [port, password, trackRoom, trackSubtitles]);
+  }, [port, password, trackRoom, trackSubtitles, heal]);
 
   // ── Media cursor polling ───────────────────────────────────────────────────
   // Playlist shows play in the browser and publish their own position (usePlaylistPlayer).
@@ -456,12 +524,8 @@ export function useObs(
   const saveShow = useCallback(async (next: CueShow | null) => {
     const obs = obsRef.current;
     if (!obs) throw new Error('Not connected to OBS');
-    await obs.call('SetPersistentData', {
-      realm: SHOW_REALM,
-      slotName: SHOW_SLOT,
-      // OBS rejects a null slotValue as missing; an empty object reads back as "no show".
-      slotValue: (next ?? {}) as unknown as OBSRequestTypes['SetPersistentData']['slotValue'],
-    });
+    // OBS rejects a null slotValue as missing; an empty object reads back as "no show".
+    await setPersistentData(obs, SHOW_REALM, SHOW_SLOT, next ?? {});
     setShow(next);
     await obs.call('BroadcastCustomEvent', { eventData: { type: SHOW_CHANGED_EVENT } });
   }, []);
@@ -469,12 +533,8 @@ export function useObs(
   const saveRoom = useCallback(async (next: CueRoom | null) => {
     const obs = obsRef.current;
     if (!obs) throw new Error('Not connected to OBS');
-    await obs.call('SetPersistentData', {
-      realm: SHOW_REALM,
-      slotName: ROOM_SLOT,
-      // OBS rejects a null slotValue as missing; an empty object reads back as "no room".
-      slotValue: (next ?? {}) as unknown as OBSRequestTypes['SetPersistentData']['slotValue'],
-    });
+    // OBS rejects a null slotValue as missing; an empty object reads back as "no room".
+    await setPersistentData(obs, SHOW_REALM, ROOM_SLOT, next ?? {});
     setRoom(next);
     await obs.call('BroadcastCustomEvent', { eventData: { type: ROOM_CHANGED_EVENT } });
   }, []);
@@ -482,12 +542,8 @@ export function useObs(
   const saveSubtitles = useCallback(async (next: CueSubtitles | null) => {
     const obs = obsRef.current;
     if (!obs) throw new Error('Not connected to OBS');
-    await obs.call('SetPersistentData', {
-      realm: SHOW_REALM,
-      slotName: SUBTITLES_SLOT,
-      // OBS rejects a null slotValue as missing; an empty object reads back as "no subtitles".
-      slotValue: (next ?? {}) as unknown as OBSRequestTypes['SetPersistentData']['slotValue'],
-    });
+    // OBS rejects a null slotValue as missing; an empty object reads back as "no subtitles".
+    await setPersistentData(obs, SHOW_REALM, SUBTITLES_SLOT, next ?? {});
     setSubtitles(next);
     await obs.call('BroadcastCustomEvent', { eventData: { type: SUBTITLES_CHANGED_EVENT } });
   }, []);

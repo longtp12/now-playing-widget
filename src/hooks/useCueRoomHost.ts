@@ -349,7 +349,8 @@ export function useCueRoomHost({
     [storedSubtitles],
   );
   const subtitlesMeta = useMemo<SubtitlesMeta | null>(() => {
-    if (!storedSubtitles || !tracksHash) return null;
+    // Playlist subtitles are read from the streamer's music folder, so only their panel manages them.
+    if (!storedSubtitles || !tracksHash || storedSubtitles.songs) return null;
     const { tracks: _tracks, ...rest } = storedSubtitles;
     return { ...rest, tracksHash };
   }, [storedSubtitles, tracksHash]);

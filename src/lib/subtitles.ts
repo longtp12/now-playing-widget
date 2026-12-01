@@ -1,5 +1,6 @@
 import type { MkvTextTrack } from './mkvSubtitles';
-import type { CueSubtitles, SubtitleEvent, SubtitleStyle, SubtitleTrack } from '../types/subtitles';
+import type { Cue } from '../types/cue';
+import type { CueSubtitles, SongSubtitles, SubtitleEvent, SubtitleStyle, SubtitleTrack } from '../types/subtitles';
 
 /** Subtitle files the panel accepts besides a video. */
 export const SUBTITLE_FILE_ACCEPT = '.ass,.ssa,.srt,.vtt';
@@ -331,34 +332,46 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function toEvents(value: unknown): SubtitleEvent[] {
+  const events: SubtitleEvent[] = [];
+  if (!Array.isArray(value)) return events;
+  for (const e of value) {
+    if (!isRecord(e) || typeof e.startMs !== 'number' || typeof e.endMs !== 'number' || typeof e.text !== 'string') {
+      continue;
+    }
+    events.push({
+      startMs: e.startMs,
+      endMs: e.endMs,
+      text: e.text,
+      style: typeof e.style === 'string' ? e.style : '',
+      top: e.top === true,
+    });
+  }
+  return events.sort((a, b) => a.startMs - b.startMs);
+}
+
 /** Validates subtitles read back from OBS persistent data; anything malformed becomes null. */
 export function toCueSubtitles(value: unknown): CueSubtitles | null {
   if (!isRecord(value) || !Array.isArray(value.tracks)) return null;
   const tracks: SubtitleTrack[] = [];
   for (const t of value.tracks) {
     if (!isRecord(t) || typeof t.id !== 'string' || !Array.isArray(t.events)) continue;
-    const events: SubtitleEvent[] = [];
-    for (const e of t.events) {
-      if (!isRecord(e) || typeof e.startMs !== 'number' || typeof e.endMs !== 'number' || typeof e.text !== 'string') {
-        continue;
-      }
-      events.push({
-        startMs: e.startMs,
-        endMs: e.endMs,
-        text: e.text,
-        style: typeof e.style === 'string' ? e.style : '',
-        top: e.top === true,
-      });
-    }
-    events.sort((a, b) => a.startMs - b.startMs);
     tracks.push({
       id: t.id,
       language: typeof t.language === 'string' ? t.language : '',
       name: typeof t.name === 'string' ? t.name : '',
-      events,
+      events: toEvents(t.events),
     });
   }
-  if (!tracks.length) return null;
+  const songs: SongSubtitles[] | undefined = Array.isArray(value.songs)
+    ? value.songs.flatMap((song) =>
+        isRecord(song) && typeof song.path === 'string'
+          ? [{ path: song.path, fileName: typeof song.fileName === 'string' ? song.fileName : '', events: toEvents(song.events) }]
+          : [],
+      )
+    : undefined;
+  // Playlist subtitles exist even with no songs loaded: they still hold the settings and the ignore list.
+  if (!tracks.length && !songs) return null;
   const hiddenStyles: Record<string, string[]> = {};
   if (isRecord(value.hiddenStyles)) {
     for (const [id, styles] of Object.entries(value.hiddenStyles)) {
@@ -369,9 +382,57 @@ export function toCueSubtitles(value: unknown): CueSubtitles | null {
     fileName: typeof value.fileName === 'string' ? value.fileName : '',
     offsetMs: typeof value.offsetMs === 'number' && Number.isFinite(value.offsetMs) ? value.offsetMs : 0,
     tracks,
+    ...(songs ? { songs } : {}),
+    ...(Array.isArray(value.ignored)
+      ? { ignored: value.ignored.filter((p): p is string => typeof p === 'string') }
+      : {}),
     hiddenStyles,
     ...(isRecord(value.style) ? { style: toSubtitleStyle(value.style) } : {}),
   };
+}
+
+// ── Playlist subtitles ────────────────────────────────────────────────────────
+
+/** The one track playlist subtitles show as: `?track=songs`, and the key of their hidden styles. */
+export const PLAYLIST_TRACK_ID = 'songs';
+
+/** Playlist subtitles (one file per song) rather than a video's tracks. */
+export function isPlaylistSubtitles(subtitles: CueSubtitles | null | undefined): boolean {
+  return Array.isArray(subtitles?.songs);
+}
+
+/** How song paths are compared: slashes, Unicode form and case don't matter. */
+export function songPathKey(path: string): string {
+  return path.trim().replaceAll('\\', '/').normalize('NFC').toLowerCase();
+}
+
+/**
+ * Lays each playlist song's subtitles onto the playlist's timeline, at the song's `startMs`.
+ * A song's lines stop where the next song starts, so a crossfade never shows two songs' lines.
+ * A song file used twice gets its lines both times.
+ */
+export function playlistSubtitleTrack(songs: SongSubtitles[], cues: ReadonlyArray<Cue>): SubtitleTrack {
+  const byPath = new Map(songs.map((s) => [songPathKey(s.path), s]));
+  const events: SubtitleEvent[] = [];
+  cues.forEach((cue, i) => {
+    const song = cue.file ? byPath.get(songPathKey(cue.file.path)) : undefined;
+    if (!cue.file || !song) return;
+    const songEnd = cue.startMs + cue.file.durationMs;
+    const next = cues[i + 1];
+    const endMs = next ? Math.min(songEnd, Math.max(cue.startMs, next.startMs)) : songEnd;
+    for (const e of song.events) {
+      const startMs = cue.startMs + e.startMs;
+      if (startMs >= endMs) break;
+      events.push({ ...e, startMs, endMs: Math.min(endMs, cue.startMs + e.endMs) });
+    }
+  });
+  events.sort((a, b) => a.startMs - b.startMs);
+  return { id: PLAYLIST_TRACK_ID, language: '', name: 'Song subtitles', events };
+}
+
+/** The tracks an overlay or the panel shows: a video's own, or the playlist songs' laid on the timeline. */
+export function shownTracks(subtitles: CueSubtitles, cues: ReadonlyArray<Cue> | undefined): SubtitleTrack[] {
+  return subtitles.songs ? [playlistSubtitleTrack(subtitles.songs, cues ?? [])] : subtitles.tracks;
 }
 
 export const DEFAULT_SUBTITLE_STYLE: SubtitleStyle = {

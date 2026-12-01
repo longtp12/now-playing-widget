@@ -29,11 +29,30 @@ export interface CueSubtitles {
   fileName: string;
   /** Shifts every line: positive shows lines later, negative earlier. */
   offsetMs: number;
+  /** Video shows. Empty for playlist subtitles, which keep their lines in `songs`. */
   tracks: SubtitleTrack[];
+  /**
+   * Playlist shows: one entry per song file that has a subtitle file of the same name next
+   * to it. Times are from the start of that song; the overlay places them on the playlist's
+   * timeline from the show's cues (`playlistSubtitleTrack`), so reordering keeps them in step.
+   */
+  songs?: SongSubtitles[];
+  /** Playlist shows: song paths whose subtitle file was removed, so it isn't loaded again by itself. */
+  ignored?: string[];
   /** Per track id: ASS style names not to show (e.g. on-screen sign translations). */
   hiddenStyles: Record<string, string[]>;
   /** Overlay look, set in /cue/control. Missing means the defaults. */
   style?: SubtitleStyle;
+}
+
+/** One playlist song's subtitles, read from the subtitle file next to its audio file. */
+export interface SongSubtitles {
+  /** The song's `Cue.file.path`. */
+  path: string;
+  /** The subtitle file's name, for the panel. */
+  fileName: string;
+  /** From the start of the song file. */
+  events: SubtitleEvent[];
 }
 
 export type SubtitlePosition = 'bottom' | 'top';

@@ -5,7 +5,9 @@ import { isVideoFile, VIDEO_FILE_ACCEPT } from '../lib/videoChapters';
 import { RipCancelledError, ripSubtitles, type RipJob, type RipResult } from '../lib/ripSubtitles';
 import {
   activeEvents,
+  isPlaylistSubtitles,
   isSubtitleFile,
+  shownTracks,
   styleCounts,
   SUBTITLE_FILE_ACCEPT,
   toSubtitleStyle,
@@ -24,6 +26,9 @@ import {
   SectionLabel,
 } from './cuePanelUi';
 import { useConfirm } from '../hooks/useConfirm';
+import type { MusicFolder } from '../hooks/useMusicFolder';
+import type { Cue } from '../types/cue';
+import { PlaylistSubtitleSongs } from './PlaylistSubtitleSongs';
 
 const OFFSET_STEP_MS = 100;
 /** Offset clicks and style drags are batched: the whole subtitle set is rewritten in OBS on each save. */
@@ -108,20 +113,33 @@ export interface CueSubtitlesSectionProps {
   media: MediaStatus | null;
   subtitles: CueSubtitles | null;
   saveSubtitles: (subtitles: CueSubtitles | null) => Promise<void>;
+  /**
+   * Playlist shows: each song's subtitles come from the subtitle file next to it in the
+   * music folder, instead of one file for the whole show.
+   */
+  playlist?: { cues: ReadonlyArray<Cue>; folder: MusicFolder };
 }
 
 /**
  * Rips the soft subtitles out of the show video (or reads a subtitle file), stores them in
  * OBS, and hands out `/cue/subtitles` browser-source URLs that follow the video's position.
+ * In a playlist show it loads each song's own subtitle file from the music folder instead.
  */
 export function CueSubtitlesSection({
   conn,
   connected,
   sourceName,
   media,
-  subtitles,
+  subtitles: stored,
   saveSubtitles,
+  playlist,
 }: CueSubtitlesSectionProps) {
+  // Each kind of show only uses its own kind of subtitles; the other kind is treated as none.
+  const playlistKind = isPlaylistSubtitles(stored);
+  const subtitles = playlist ? (playlistKind ? stored : null) : playlistKind ? null : stored;
+  const foreign = Boolean(playlist && stored && !playlistKind);
+  const cues = playlist?.cues;
+  const tracks = subtitles ? shownTracks(subtitles, cues) : [];
   const videoRef = useRef<HTMLInputElement>(null);
   const subFileRef = useRef<HTMLInputElement>(null);
   const jobRef = useRef<RipJob | null>(null);
@@ -231,6 +249,16 @@ export function CueSubtitlesSection({
     return () => clearTimeout(id);
   }, [pending, subtitles, saveSubtitles]);
 
+  /**
+   * Video: deletes the subtitles. Playlist: unloads every song's file and keeps them off, so
+   * they aren't loaded again by themselves (Reload from folder brings them back).
+   */
+  function removeAll(): Promise<void> {
+    if (!playlist || !subtitles) return saveSubtitles(null);
+    const paths = [...new Set(playlist.cues.flatMap((c) => (c.file?.path.trim() ? [c.file.path] : [])))];
+    return saveSubtitles({ ...subtitles, songs: [], ignored: [...(subtitles.ignored ?? []), ...paths] });
+  }
+
   function saveHidden(trackId: string, hidden: string[]) {
     if (!subtitles) return;
     void run(() => saveSubtitles({ ...subtitles, hiddenStyles: { ...subtitles.hiddenStyles, [trackId]: hidden } }));
@@ -242,9 +270,9 @@ export function CueSubtitlesSection({
   const playing = media?.state === 'playing';
   useTick(Boolean(subtitles) && !draft && playing, PREVIEW_TICK_MS);
   const cursorMs = media && media.state !== 'stopped' ? mediaCursorNow(media) - offsetMs : null;
-  const previewTrack = subtitles?.tracks[0];
+  const previewTrack = tracks[0];
   const previewEvents =
-    previewTrack && cursorMs !== null
+    subtitles && previewTrack && cursorMs !== null
       ? activeEvents(previewTrack.events, cursorMs, new Set(subtitles.hiddenStyles[previewTrack.id] ?? []))
       : [];
 
@@ -327,6 +355,19 @@ export function CueSubtitlesSection({
     <section className={PANEL}>
       <SectionLabel>Subtitles</SectionLabel>
 
+      {playlist && (
+        <div className="mb-4">
+          <PlaylistSubtitleSongs
+            cues={playlist.cues}
+            folder={playlist.folder}
+            connected={connected}
+            subtitles={stored}
+            foreign={foreign}
+            saveSubtitles={saveSubtitles}
+          />
+        </div>
+      )}
+
       {draft ? (
         <div>
           <p className="m-0 mb-2 text-[13px] text-[#aaa]">
@@ -400,11 +441,13 @@ export function CueSubtitlesSection({
         <>
           {subtitles && (
             <div className="mb-3">
-              <p className="m-0 mb-2 text-[13px] text-[#aaa]">
-                <strong className="text-white">{subtitles.fileName || 'Subtitles'}</strong> · {subtitles.tracks.length}{' '}
-                {subtitles.tracks.length === 1 ? 'track' : 'tracks'} in OBS
-                {!sourceName && <span className="text-amber-400"> · pick the show video above so they can follow it</span>}
-              </p>
+              {!playlist && (
+                <p className="m-0 mb-2 text-[13px] text-[#aaa]">
+                  <strong className="text-white">{subtitles.fileName || 'Subtitles'}</strong> · {subtitles.tracks.length}{' '}
+                  {subtitles.tracks.length === 1 ? 'track' : 'tracks'} in OBS
+                  {!sourceName && <span className="text-amber-400"> · pick the show video above so they can follow it</span>}
+                </p>
+              )}
 
               <div className="mb-3 flex flex-wrap items-center gap-2">
                 <span className="text-xs text-[#888]">Sync offset</span>
@@ -445,7 +488,7 @@ export function CueSubtitlesSection({
               </div>
 
               <div className="flex flex-col gap-3">
-                {subtitles.tracks.map((track) => {
+                {tracks.map((track) => {
                   const hidden = subtitles.hiddenStyles[track.id] ?? [];
                   const now =
                     cursorMs === null ? [] : activeEvents(track.events, cursorMs, new Set(hidden));
@@ -462,7 +505,9 @@ export function CueSubtitlesSection({
                         {now.length ? (
                           <span className="text-[#ddd]">{now.map((e) => e.text.replace(/\n/g, ' / ')).join('  ·  ')}</span>
                         ) : (
-                          <span className="text-[#555]">{cursorMs === null ? 'Video stopped' : '—'}</span>
+                          <span className="text-[#555]">
+                            {cursorMs === null ? (playlist ? 'Playlist stopped' : 'Video stopped') : '—'}
+                          </span>
                         )}
                       </div>
                       <div className={indent}>
@@ -492,22 +537,22 @@ export function CueSubtitlesSection({
                 <button
                   type="button"
                   disabled={!connected || saving}
-                  onClick={() => confirm('remove-subtitles', () => void run(() => saveSubtitles(null)))}
+                  onClick={() => confirm('remove-subtitles', () => void run(removeAll))}
                   className={armed === 'remove-subtitles' ? ARMED_BUTTON : DANGER_BUTTON}
                 >
                   <Trash2 size={14} />
-                  {armed === 'remove-subtitles' ? 'Click again to remove' : 'Remove subtitles'}
+                  {armed === 'remove-subtitles' ? 'Click again to remove' : playlist ? 'Remove all song subtitles' : 'Remove subtitles'}
                 </button>
               </div>
             </div>
           )}
-          {dropZone}
+          {!playlist && dropZone}
         </>
       )}
 
       {error && <p className="mt-2 mb-0 text-xs text-red-400">{error}</p>}
       <p className="mt-2 mb-0 text-xs text-[#888]">
-        In OBS add each URL as a Browser source (1920×1080) above the show video in the same scene. Options before the{' '}
+        In OBS add each URL as a Browser source (1920×1080) {playlist ? 'at the top of each scene that shows them' : 'above the show video in the same scene'}. Options before the{' '}
         <code>#</code>, for that overlay only: <code>&amp;pos=top</code>, <code>&amp;size=56</code>,{' '}
         <code>&amp;box=1</code> (or <code>0</code>) override the style above; <code>&amp;offset=-200</code> adds to the
         sync offset.

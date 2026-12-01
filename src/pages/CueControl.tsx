@@ -2272,6 +2272,7 @@ function LocalCueControl() {
     room: true,
     subtitles: true,
     drivePlaylist: true,
+    heal: true,
     onSceneRenamed: followSceneRename,
   });
   const [autoScene, setAutoScene] = useState(() => loadFlag(AUTO_SCENE_STORAGE_KEY, false));
@@ -2319,8 +2320,7 @@ function LocalCueControl() {
     >
       <RemoteHelpersSection host={host} connected={obs.status === 'connected'} />
       <OverlayUrlsSection conn={conn} />
-      {/* Subtitles follow one video's timeline; a playlist has a file per song. */}
-      {!isPlaylistShow(obs.show) && (
+      {/* A video show has one subtitle file for the video; a playlist has one per song, read from the music folder. */}
       <CueSubtitlesSection
         conn={conn}
         connected={obs.status === 'connected'}
@@ -2328,8 +2328,12 @@ function LocalCueControl() {
         media={obs.media}
         subtitles={obs.subtitles}
         saveSubtitles={obs.saveSubtitles}
+        playlist={
+          isPlaylistShow(obs.show) && obs.show
+            ? { cues: obs.show.cues, folder: obs.playlistPlayer.folder }
+            : undefined
+        }
       />
-      )}
     </CueControlPanel>
   );
 }

@@ -141,3 +141,23 @@ export async function readFromFolder(index: FolderIndex, path: string): Promise<
   if (!handle) throw new Error(`${segments(path).at(-1) ?? path} isn’t in the music folder “${index.name}”`);
   return handle.getFile();
 }
+
+/** Subtitle file types looked for next to a song, in order of preference. */
+const SIDECAR_EXTENSIONS = ['ass', 'ssa', 'srt', 'vtt'];
+
+/**
+ * The subtitle file next to a song: same folder, same name, a subtitle extension
+ * (`01 Intro.flac` → `01 Intro.ass`). Null when the song has none.
+ */
+export function findSubtitleSidecar(index: FolderIndex, audioPath: string): FileSystemFileHandle | null {
+  const parts = segments(audioPath);
+  const name = parts.at(-1);
+  if (!name) return null;
+  const dot = name.lastIndexOf('.');
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  for (const ext of SIDECAR_EXTENSIONS) {
+    const hit = findInFolder(index, [...parts.slice(0, -1), `${stem}.${ext}`].join('/'));
+    if (hit) return hit;
+  }
+  return null;
+}
