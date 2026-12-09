@@ -71,6 +71,7 @@ export function SceneSelect({
   disabled,
   label,
   className,
+  emptyLabel = 'No scene change',
   onChange,
 }: {
   readonly value: string | null;
@@ -81,6 +82,8 @@ export function SceneSelect({
   readonly label: string;
   /** Layout only (width, grid placement). */
   readonly className: string;
+  /** The "leave the scene alone" option, e.g. to say whose OBS the picker is for. */
+  readonly emptyLabel?: string;
   readonly onChange: (scene: string | null) => void;
 }) {
   const unlisted = value !== null && !scenes.includes(value);
@@ -90,10 +93,10 @@ export function SceneSelect({
       disabled={disabled}
       onChange={(e) => onChange(e.target.value || null)}
       aria-label={label}
-      title={value ?? 'No scene change'}
+      title={value ?? emptyLabel}
       className={`${FIELD} ${className}`}
     >
-      <option value="">No scene change</option>
+      <option value="">{emptyLabel}</option>
       {unlisted && (
         <option value={value}>
           {value}

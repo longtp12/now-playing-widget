@@ -25,6 +25,7 @@ import {
   type RemoteCommandBody,
   type RemoteResult,
   type RemoteState,
+  type SubtitlesLines,
   type SubtitlesMeta,
 } from '../lib/cueRemote';
 import type { CueShow } from '../types/cue';
@@ -345,13 +346,15 @@ export function useCueRoomHost({
   // Settings ride along with every state message; the tracks are sent only when they change.
   const storedSubtitles = obs.subtitles;
   const tracksHash = useMemo(
-    () => (storedSubtitles ? hashString(JSON.stringify(storedSubtitles.tracks)) : null),
+    () =>
+      storedSubtitles ? hashString(JSON.stringify([storedSubtitles.tracks, storedSubtitles.songs ?? null])) : null,
     [storedSubtitles],
   );
   const subtitlesMeta = useMemo<SubtitlesMeta | null>(() => {
-    // Playlist subtitles are read from the streamer's music folder, so only their panel manages them.
-    if (!storedSubtitles || !tracksHash || storedSubtitles.songs) return null;
-    const { tracks: _tracks, ...rest } = storedSubtitles;
+    // Playlist subtitles are read from the streamer's music folder, so only their panel manages
+    // them; helpers still get the lines, for a subtitle overlay in their own OBS.
+    if (!storedSubtitles || !tracksHash) return null;
+    const { tracks: _tracks, songs: _songs, ignored: _ignored, ...rest } = storedSubtitles;
     return { ...rest, tracksHash };
   }, [storedSubtitles, tracksHash]);
 
@@ -364,9 +367,14 @@ export function useCueRoomHost({
   useEffect(() => {
     sendSubtitlesRef.current = () => {
       const channel = channelRef.current;
-      const tracks = subtitlesRef.current?.tracks;
-      if (!channel || !actingRef.current || !tracks || !tracksHash) return;
-      encodeTransfer(`${tracksHash}.${newClientId()}`, { tracksHash, tracks }).then(
+      const stored = subtitlesRef.current;
+      if (!channel || !actingRef.current || !stored || !tracksHash) return;
+      const lines: SubtitlesLines = {
+        tracksHash,
+        tracks: stored.tracks,
+        ...(stored.songs ? { songs: stored.songs } : {}),
+      };
+      encodeTransfer(`${tracksHash}.${newClientId()}`, lines).then(
         (chunks) => {
           if (channelRef.current !== channel) return;
           for (const chunk of chunks) void channel.send({ type: 'broadcast', event: ROOM_EVENTS.subtitles, payload: chunk });

@@ -464,6 +464,52 @@ export function formatCueSheet(name: string, cues: Cue[], players: ReadonlyArray
   return `${lines.join('\n')}\n`;
 }
 
+/**
+ * The whole cue sheet as a CSV table for a spreadsheet: one row per cue (blanks included)
+ * with everything the panel shows for it, then a column per player holding their role.
+ * Playlists add each song's file, length, transition into the next song and own volume.
+ * For reading and sharing only: re-import a show from its `.cue` export.
+ */
+export function formatCueSheetCsv(cues: Cue[], players: ReadonlyArray<CuePlayer>, playlist: boolean): string {
+  const numbers = songNumbers(cues);
+  const header = [
+    '#',
+    'Time',
+    'Artist',
+    'Title',
+    'Album',
+    'Blank',
+    'Artwork URL',
+    'OBS scene',
+    ...(playlist ? ['File', 'Length', 'Into next', 'Volume'] : []),
+    ...players.map((p) => p.name),
+  ];
+  const rows = cues.map((cue, i) => {
+    const lengthMs = cue.file?.durationMs ?? (cue.blank ? cue.breakMs : undefined);
+    const isLast = i === cues.length - 1;
+    return [
+      numbers[i] === null ? '' : String(numbers[i]),
+      formatCueTime(cue.startMs),
+      cue.blank ? '' : cue.artist,
+      cue.title,
+      cue.blank ? '' : cue.album,
+      cue.blank ? 'yes' : '',
+      cue.blank ? '' : (cue.artUrl ?? ''),
+      cue.scene ?? '',
+      ...(playlist
+        ? [
+            cue.file?.path ?? '',
+            lengthMs ? formatCueTime(lengthMs) : '',
+            cue.file && cue.next && !isLast ? describeTransition(cue.next) : '',
+            cue.volume !== undefined ? `${Math.round(cue.volume * 100)}%` : '',
+          ]
+        : []),
+      ...players.map((p) => cue.roles[p.id] ?? ''),
+    ];
+  });
+  return `\uFEFF${[header, ...rows].map((row) => row.map(csvField).join(',')).join('\r\n')}\r\n`;
+}
+
 /** One CSV field, quoted when it holds a comma, quote or line break. */
 function csvField(value: string): string {
   return /[",\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
@@ -563,7 +609,7 @@ export function songNumbers(cues: ReadonlyArray<{ blank: boolean }>): (number | 
 }
 
 /** Index of the cue playing at `cursorMs`, or -1 before the first cue starts. */
-export function currentCueIndex(cues: Cue[], cursorMs: number): number {
+export function currentCueIndex(cues: readonly Cue[], cursorMs: number): number {
   let index = -1;
   for (let i = 0; i < cues.length && cues[i].startMs <= cursorMs; i++) index = i;
   return index;

@@ -9,9 +9,12 @@ import {
   subtitleEventKey as eventKey,
   toSubtitleStyle,
 } from '../lib/subtitles';
-import { mediaCursorNow, useObs } from '../hooks/useObs';
+import { mediaCursorNow, useObs, type MediaStatus } from '../hooks/useObs';
+import { useCueRoomClient } from '../hooks/useCueRoomClient';
+import { readRoomFromHash } from '../lib/cueRemote';
 import { SubtitleCanvas } from '../components/SubtitleCanvas';
-import type { SubtitleEvent, SubtitleStyle } from '../types/subtitles';
+import type { CueShow } from '../types/cue';
+import type { CueSubtitles, SubtitleEvent, SubtitleStyle } from '../types/subtitles';
 
 /** Tighter than the other overlays: a seek or pause should move the subtitles within a frame or so. */
 const MEDIA_POLL_MS = 250;
@@ -43,6 +46,16 @@ function readParams(search: string = window.location.search): OverlayParams {
   };
 }
 
+/** What the overlay draws from, whether it reads OBS itself or follows a cue room. */
+interface SubtitleFeed {
+  /** Why the feed is down, for the browser-source console; null while it works. */
+  error: string | null;
+  mediaError: string | null;
+  media: MediaStatus | null;
+  subtitles: CueSubtitles | null;
+  show: CueShow | null;
+}
+
 /**
  * `/cue/subtitles`: a transparent browser source showing the show video's subtitles, in step
  * with the OBS Media Source, or in a playlist show each song's own subtitle file. The subtitles are ripped and stored in OBS by /cue/control; the
@@ -50,15 +63,48 @@ function readParams(search: string = window.location.search): OverlayParams {
  *
  * URL: `?track=en&pos=bottom&size=48&box=1&offset=0#obsPort=…&obsPassword=…`; the look comes
  * from the style set in /cue/control, and `pos` / `size` / `box` override it for this overlay.
+ *
+ * With `#room=…` instead (a helper's own OBS), it reads nothing from OBS: the subtitles and
+ * the playback position come from the streamer's panel through the remote-helper room.
  */
 export function CueSubtitlesOverlay() {
+  const [roomId] = useState(() => readRoomFromHash());
+  return roomId ? <RoomSubtitles roomId={roomId} /> : <ObsSubtitles />;
+}
+
+function ObsSubtitles() {
   const [conn] = useState(() => readObsConnection());
-  const [params] = useState(() => readParams());
   const { status, error, mediaError, media, subtitles, show } = useObs(conn, {
     subtitles: true,
     mediaPollMs: MEDIA_POLL_MS,
     driftMs: DRIFT_MS,
   });
+  return (
+    <SubtitlesView
+      feed={{ error: status === 'error' ? error : null, mediaError, media, subtitles, show }}
+    />
+  );
+}
+
+/** Follows the streamer's show through the room. Positions arrive over the relay, so `offset` lines them up by ear. */
+function RoomSubtitles({ roomId }: { readonly roomId: string }) {
+  const { source, subtitles } = useCueRoomClient(roomId, 'Subtitles overlay', { listenOnly: true });
+  return (
+    <SubtitlesView
+      feed={{
+        error: source.status === 'error' ? source.error : null,
+        mediaError: source.mediaError,
+        media: source.media,
+        subtitles,
+        show: source.show,
+      }}
+    />
+  );
+}
+
+function SubtitlesView({ feed }: { readonly feed: SubtitleFeed }) {
+  const { error, mediaError, media, subtitles, show } = feed;
+  const [params] = useState(() => readParams());
 
   // Playlist subtitles depend on the song order, so they follow the show's cues.
   const cues = subtitles?.songs ? show?.cues : undefined;
@@ -75,8 +121,8 @@ export function CueSubtitlesOverlay() {
 
   // Nothing is ever written on stream; problems go to the browser-source console instead.
   useEffect(() => {
-    if (status === 'error' && error) console.warn('[subtitles]', error);
-  }, [status, error]);
+    if (error) console.warn('[subtitles]', error);
+  }, [error]);
   useEffect(() => {
     if (mediaError) console.warn('[subtitles]', mediaError);
   }, [mediaError]);

@@ -178,7 +178,7 @@ function toMediaState(obsState: string): MediaState {
 }
 
 /** GetSceneList's scenes are indexed bottom-up; the OBS Scenes panel lists them top-down. */
-function toSceneNames(scenes: ReadonlyArray<Record<string, unknown>>): string[] {
+export function toSceneNames(scenes: ReadonlyArray<Record<string, unknown>>): string[] {
   return scenes
     .map((s) => ({ name: typeof s.sceneName === 'string' ? s.sceneName : '', index: Number(s.sceneIndex) || 0 }))
     .filter((s) => s.name)

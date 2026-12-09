@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import {
   Check,
+  ChevronDown,
   Download,
   EyeOff,
   FastForward,
@@ -41,6 +42,7 @@ import {
   currentCueIndex,
   draftRowsToCues,
   formatCueSheet,
+  formatCueSheetCsv,
   formatCueTime,
   formatCueTimeExact,
   formatLineupCsv,
@@ -92,6 +94,9 @@ import {
 } from '../hooks/useObs';
 import { useCueRoomHost, type UseCueRoomHostResult } from '../hooks/useCueRoomHost';
 import { useCueRoomClient } from '../hooks/useCueRoomClient';
+import { useGuestObsScenes, type GuestObsScenes } from '../hooks/useGuestObsScenes';
+import { GuestObsSection } from '../components/GuestObsSection';
+import { GuestSubtitlesSection } from '../components/GuestSubtitlesSection';
 import type { Cue, CuePlayer, CueShow, CueShowKind, CueTransition } from '../types/cue';
 import { effectiveTransition } from '../lib/playlistPlayer';
 import type { PlaylistPlayer, PlaylistWait } from '../hooks/usePlaylistPlayer';
@@ -126,6 +131,7 @@ import {
   SectionLabel,
 } from '../components/cuePanelUi';
 import { useConfirm } from '../hooks/useConfirm';
+import { PopoverMenu, RowMenuItem } from '../components/RowOverflowMenu';
 
 // ── Shared styles ─────────────────────────────────────────────────────────────
 
@@ -814,6 +820,66 @@ function downloadLineupCsv(name: string, cues: Cue[], players: CuePlayer[]) {
   downloadText(`${safeFileName(name, 'cue-sheet')} lineup.csv`, formatLineupCsv(cues, players), 'text/csv');
 }
 
+/** Saves every cue with its details (artwork, scene, playlist file, roles) as a `.csv` file for a spreadsheet. */
+function downloadCueSheetCsv(name: string, cues: Cue[], players: CuePlayer[], playlist: boolean) {
+  downloadText(`${safeFileName(name, 'cue-sheet')}.csv`, formatCueSheetCsv(cues, players, playlist), 'text/csv');
+}
+
+/** The Export button: a dropdown of the cue sheet's download formats. */
+function ExportMenu({
+  name,
+  cues,
+  players,
+  playlist,
+  disabled = false,
+  className = '',
+}: {
+  readonly name: string;
+  readonly cues: Cue[];
+  readonly players: CuePlayer[];
+  readonly playlist: boolean;
+  readonly disabled?: boolean;
+  /** Layout only (margins). */
+  readonly className?: string;
+}) {
+  return (
+    <PopoverMenu
+      renderTrigger={({ ref, onClick, open }) => (
+        <button
+          ref={ref}
+          type="button"
+          disabled={disabled}
+          onClick={onClick}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          className={`${GHOST_BUTTON} ${className}`}
+        >
+          <Download size={14} />
+          Export
+          <ChevronDown size={14} />
+        </button>
+      )}
+    >
+      <RowMenuItem
+        icon={<FileText size={14} />}
+        label="Cue sheet (.cue)"
+        onClick={() => downloadCueSheet(name, cues, players)}
+      />
+      <RowMenuItem
+        icon={<FileSpreadsheet size={14} />}
+        label="Spreadsheet (.csv)"
+        onClick={() => downloadCueSheetCsv(name, cues, players, playlist)}
+      />
+      <RowMenuItem
+        icon={<Users size={14} />}
+        label="Lineup only (.csv)"
+        disabled={players.length === 0}
+        onClick={() => downloadLineupCsv(name, cues, players)}
+      />
+    </PopoverMenu>
+  );
+}
+
 function safeFileName(name: string, fallback: string): string {
   return name.trim().replace(/[\\/:*?"<>|]+/g, '-') || fallback;
 }
@@ -846,6 +912,8 @@ interface CueControlPanelProps {
   readonly activity: CueActivity | null;
   /** A scene renamed in OBS, so an open draft follows it. */
   readonly renamedScene?: SceneRename | null;
+  /** Helper's panel only: the helper's own OBS, whose scenes follow the show. */
+  readonly guestObs?: GuestObsScenes;
   /** Streamer's panel only: the in-browser player for playlist shows. */
   readonly playlistPlayer?: PlaylistPlayer;
   /** Streamer's panel only: why moving on to the next song file failed. */
@@ -871,6 +939,7 @@ function CueControlPanel({
   onAutoSceneChange,
   activity,
   renamedScene,
+  guestObs,
   playlistPlayer,
   playlistError = null,
   playlistWait = null,
@@ -1295,6 +1364,9 @@ function CueControlPanel({
 
   // Counts a song as current from its lead-in, so pressing Next again after a jump
   // moves on instead of landing on the same song.
+  /** A helper connected an OBS of their own: each song gets a second scene picker for it. */
+  const guestObsOn = guestObs !== undefined && guestObs.status !== 'off';
+
   const songIndex =
     media && media.state !== 'stopped' && cursor !== null ? currentCueIndex(cues, cursor + leadInMs + 250) : -1;
 
@@ -1466,7 +1538,7 @@ function CueControlPanel({
                     onChange={(e) => toggleAutoScene(e.target.checked)}
                     className="accent-green-500"
                   />
-                  Switch OBS scenes at cues
+                  {guestObsOn ? "Switch the streamer's OBS scenes at cues" : 'Switch OBS scenes at cues'}
                 </label>
                 {!playlist && (
                 <label className="flex cursor-pointer items-center gap-1.5 text-xs text-[#aaa]">
@@ -1810,28 +1882,15 @@ function CueControlPanel({
                   <X size={14} />
                   Cancel
                 </button>
-                <button
-                  type="button"
-                  disabled={!draftSavable}
-                  onClick={() => draftResult && downloadCueSheet(draft.name, draftResult.cues, draftPlayers)}
-                  className={`${GHOST_BUTTON} sm:ml-auto`}
-                  title="Download these cues as a .cue file without saving them to OBS"
-                >
-                  <Download size={14} />
-                  Export .cue
-                </button>
-                {viewMode === 'lineup' && (
-                  <button
-                    type="button"
-                    disabled={!draftSavable || draftPlayers.length === 0}
-                    onClick={() => draftResult && downloadLineupCsv(draft.name, draftResult.cues, draftPlayers)}
-                    className={GHOST_BUTTON}
-                    title="Download the lineup, one row per song and a column per player, as a .csv file"
-                  >
-                    <FileSpreadsheet size={14} />
-                    Export .csv
-                  </button>
-                )}
+                {/* Downloads the draft as it stands, without saving it to OBS. */}
+                <ExportMenu
+                  name={draft.name}
+                  cues={draftResult?.cues ?? NO_CUES}
+                  players={draftPlayers}
+                  playlist={draftIsPlaylist}
+                  disabled={!draftSavable || !draftResult}
+                  className="sm:ml-auto"
+                />
               </div>
             </div>
           )}
@@ -1853,26 +1912,8 @@ function CueControlPanel({
                   <Pencil size={14} />
                   Edit
                 </button>
-                <button
-                  type="button"
-                  onClick={() => show && downloadCueSheet(show.name, show.cues, show.players)}
-                  className={GHOST_BUTTON}
-                  title="Download the cue sheet, with artwork URLs, as a .cue file"
-                >
-                  <Download size={14} />
-                  Export
-                </button>
-                {viewMode === 'lineup' && (
-                  <button
-                    type="button"
-                    disabled={players.length === 0}
-                    onClick={() => show && downloadLineupCsv(show.name, show.cues, show.players)}
-                    className={GHOST_BUTTON}
-                    title="Download the lineup, one row per song and a column per player, as a .csv file"
-                  >
-                    <FileSpreadsheet size={14} />
-                    CSV
-                  </button>
+                {show && (
+                  <ExportMenu name={show.name} cues={show.cues} players={show.players} playlist={playlist} />
                 )}
                 <button
                   type="button"
@@ -1993,10 +2034,23 @@ function CueControlPanel({
                           scenes={scenes}
                           scenesKnown={connected}
                           disabled={!connected || draft !== null}
-                          label={`OBS scene for ${label}`}
+                          label={guestObsOn ? `Streamer's OBS scene for ${label}` : `OBS scene for ${label}`}
+                          emptyLabel={guestObsOn ? 'Streamer: no change' : undefined}
                           className="w-full sm:w-[160px] sm:shrink-0"
                           onChange={(scene) => saveScene(cue.trackNumber, scene)}
                         />
+                        {guestObs && guestObsOn && (
+                          <SceneSelect
+                            value={guestObs.sceneFor(cues, i)}
+                            scenes={guestObs.scenes}
+                            scenesKnown={guestObs.status === 'connected'}
+                            disabled={guestObs.status !== 'connected'}
+                            label={`Your OBS scene for ${label}`}
+                            emptyLabel="Your OBS: no change"
+                            className="w-full sm:w-[160px] sm:shrink-0"
+                            onChange={(scene) => guestObs.setSceneFor(cues, i, scene)}
+                          />
+                        )}
                         {playlist && isBreakCue(cue) && (
                           <div className="w-full sm:pl-[86px]">
                             <BreakLengthField
@@ -2403,6 +2457,7 @@ function RemoteCueSession({
   const client = useCueRoomClient(roomId, name);
   const { source, hostOnline, expiresAt } = client;
   const connected = source.status === 'connected';
+  const guestObs = useGuestObsScenes(source.media, source.show?.cues ?? NO_CUES);
   return (
     <CueControlPanel
       mode="helper"
@@ -2434,8 +2489,20 @@ function RemoteCueSession({
       autoScene={client.autoScene}
       onAutoSceneChange={client.setAutoScene}
       activity={client.activity}
+      guestObs={guestObs}
     >
-      {client.subtitlesLoading ? (
+      <GuestObsSection guest={guestObs} />
+      {/* A video show's loading line is the Subtitles section's, below. */}
+      {connected && (!client.subtitlesLoading || isPlaylistShow(source.show)) && (
+        <GuestSubtitlesSection
+          roomId={roomId}
+          subtitles={client.subtitles}
+          loading={client.subtitlesLoading}
+          cues={source.show?.cues}
+        />
+      )}
+      {/* Playlist subtitles come from the streamer's music folder, so only their panel manages them. */}
+      {client.subtitlesLoading && !isPlaylistShow(source.show) ? (
         <section className={PANEL}>
           <SectionLabel>Subtitles</SectionLabel>
           <p className="m-0 flex items-center gap-2 text-[13px] text-[#888]">

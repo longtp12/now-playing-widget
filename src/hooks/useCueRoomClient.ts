@@ -15,7 +15,7 @@ import {
 } from '../lib/cueRemote';
 import { decodeTransfer, encodeTransfer, TransferAssembler } from '../lib/cueRemoteTransfer';
 import { toCueSubtitles } from '../lib/subtitles';
-import type { CueSubtitles, SubtitleTrack } from '../types/subtitles';
+import type { CueSubtitles, SongSubtitles, SubtitleTrack } from '../types/subtitles';
 import { mediaCursorNow, type CueSource, type MediaInput, type MediaStatus, type ObsStatus } from './useObs';
 
 export interface UseCueRoomClientResult {
@@ -51,12 +51,24 @@ function rebaseMedia(media: MediaStatus | null, sentAt: number): MediaStatus | n
   return media ? { ...media, cursorMs: mediaCursorNow(media, sentAt), at: Date.now() } : null;
 }
 
+export interface UseCueRoomClientOptions {
+  /**
+   * Join to follow the show only, as an overlay in a helper's own OBS: it isn't listed as
+   * a helper on the streamer's panel. Commands still work, but an overlay sends none.
+   */
+  listenOnly?: boolean;
+}
+
 /**
  * A helper's side of a cue room: mirrors the streamer's panel state from the room's
  * broadcast channel and sends commands for the streamer's panel to run against OBS.
  * Returns the same shape the panel gets from OBS directly, so the UI is shared.
  */
-export function useCueRoomClient(roomId: string, name: string): UseCueRoomClientResult {
+export function useCueRoomClient(
+  roomId: string,
+  name: string,
+  { listenOnly = false }: UseCueRoomClientOptions = {},
+): UseCueRoomClientResult {
   const [state, setState] = useState<RemoteState | null>(null);
   const [media, setMedia] = useState<MediaStatus | null>(null);
   const [hostOnline, setHostOnline] = useState(false);
@@ -66,8 +78,10 @@ export function useCueRoomClient(roomId: string, name: string): UseCueRoomClient
   const [lastHeard, setLastHeard] = useState(0);
   const channelRef = useRef<RealtimeChannel | null>(null);
   const pendingRef = useRef(new Map<string, Pending>());
-  /** The latest subtitle tracks received, with the hash the streamer's panel gave them. */
-  const [tracks, setTracks] = useState<{ hash: string; tracks: SubtitleTrack[] } | null>(null);
+  /** The latest subtitle lines received, with the hash the streamer's panel gave them. */
+  const [tracks, setTracks] = useState<{ hash: string; tracks: SubtitleTrack[]; songs?: SongSubtitles[] } | null>(
+    null,
+  );
 
   // Re-evaluate the timeouts below even when nothing arrives.
   const [now, setNow] = useState(() => Date.now());
@@ -90,9 +104,11 @@ export function useCueRoomClient(roomId: string, name: string): UseCueRoomClient
       if (!done) return;
       decodeTransfer(done.chunks).then(
         (value) => {
-          const { tracksHash, tracks: raw } = (value ?? {}) as { tracksHash?: unknown; tracks?: unknown };
-          const parsed = toCueSubtitles({ tracks: raw });
-          if (typeof tracksHash === 'string' && parsed) setTracks({ hash: tracksHash, tracks: parsed.tracks });
+          const { tracksHash, tracks: raw, songs } = (value ?? {}) as Record<string, unknown>;
+          const parsed = toCueSubtitles({ tracks: raw, songs });
+          if (typeof tracksHash === 'string' && parsed) {
+            setTracks({ hash: tracksHash, tracks: parsed.tracks, ...(parsed.songs ? { songs: parsed.songs } : {}) });
+          }
         },
         (err: unknown) => console.error('[useCueRoomClient] reading subtitles failed:', err),
       );
@@ -121,7 +137,8 @@ export function useCueRoomClient(roomId: string, name: string): UseCueRoomClient
     channel.subscribe((status) => {
       if (status === 'SUBSCRIBED') {
         setChannelError(false);
-        void channel.track({ role: 'helper', name, joinedAt: Date.now() });
+        // The streamer's panel lists `helper`s only; an overlay joins as a `listener`.
+        void channel.track({ role: listenOnly ? 'listener' : 'helper', name, joinedAt: Date.now() });
         void channel.send({ type: 'broadcast', event: ROOM_EVENTS.hello, payload: {} });
       } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
         setChannelError(true);
@@ -138,7 +155,7 @@ export function useCueRoomClient(roomId: string, name: string): UseCueRoomClient
       if (channelRef.current === channel) channelRef.current = null;
       void supabase.removeChannel(channel);
     };
-  }, [roomId, name]);
+  }, [roomId, name, listenOnly]);
 
   // ── Status ────────────────────────────────────────────────────────────────
   const expiresAt = state?.expiresAt ?? null;
@@ -220,7 +237,8 @@ export function useCueRoomClient(roomId: string, name: string): UseCueRoomClient
   const subtitles = useMemo<CueSubtitles | null>(() => {
     if (!metaKey || !tracks) return null;
     const { tracksHash, ...rest } = JSON.parse(metaKey) as NonNullable<RemoteState['subtitles']>;
-    return tracksHash === tracks.hash ? { ...rest, tracks: tracks.tracks } : null;
+    if (tracksHash !== tracks.hash) return null;
+    return { ...rest, tracks: tracks.tracks, ...(tracks.songs ? { songs: tracks.songs } : {}) };
   }, [metaKey, tracks]);
   const subtitlesLoading = meta !== null && !tracksReady;
 

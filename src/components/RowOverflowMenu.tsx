@@ -32,8 +32,23 @@ export function PopoverMenu({
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ x: number; y: number; width: number } | null>(null);
 
+  /** Lines the menu up under the trigger, where the trigger is on screen right now. */
+  function measure() {
+    const r = btnRef.current?.getBoundingClientRect();
+    if (r) setPos({ x: align === 'right' ? r.right : r.left, y: r.bottom + 6, width: r.width });
+  }
+  const measureRef = useRef(measure);
+  useLayoutEffect(() => {
+    measureRef.current = measure;
+  });
+
   useLayoutEffect(() => {
     if (!open) return;
+    // The menu is fixed-position, so it follows the trigger when the page (or any scrolling
+    // container around the trigger) scrolls, and when the window resizes.
+    function follow() {
+      measureRef.current();
+    }
     function handlePointerDown(e: PointerEvent) {
       const target = e.target as Node;
       if (menuRef.current?.contains(target) || btnRef.current?.contains(target)) return;
@@ -44,17 +59,18 @@ export function PopoverMenu({
     }
     document.addEventListener('pointerdown', handlePointerDown);
     document.addEventListener('keydown', handleKey);
+    window.addEventListener('scroll', follow, { capture: true, passive: true });
+    window.addEventListener('resize', follow);
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('keydown', handleKey);
+      window.removeEventListener('scroll', follow, { capture: true });
+      window.removeEventListener('resize', follow);
     };
   }, [open]);
 
   function toggle() {
-    if (!open) {
-      const r = btnRef.current?.getBoundingClientRect();
-      if (r) setPos({ x: align === 'right' ? r.right : r.left, y: r.bottom + 6, width: r.width });
-    }
+    if (!open) measure();
     setOpen((v) => !v);
   }
 

@@ -24,11 +24,20 @@ export interface CueActivity {
 }
 
 /**
- * The stored subtitles minus their tracks, small enough to ride along with every state
- * message. The tracks themselves go out as a chunked transfer (`ROOM_EVENTS.subtitles`)
- * only when `tracksHash` changes, or when a helper says hello.
+ * The stored subtitles minus their lines, small enough to ride along with every state
+ * message. The lines (a video's `tracks`, a playlist's `songs`) go out as a chunked transfer
+ * (`ROOM_EVENTS.subtitles`, a `SubtitlesLines`) only when `tracksHash` changes, or when a
+ * helper says hello. A playlist's ignore list stays with the streamer's panel.
  */
-export type SubtitlesMeta = Omit<CueSubtitles, 'tracks'> & { tracksHash: string };
+export type SubtitlesMeta = Omit<CueSubtitles, 'tracks' | 'songs' | 'ignored'> & { tracksHash: string };
+
+/** What a `ROOM_EVENTS.subtitles` transfer carries. */
+export interface SubtitlesLines {
+  tracksHash: string;
+  tracks: CueSubtitles['tracks'];
+  /** Playlist shows only. */
+  songs?: CueSubtitles['songs'];
+}
 
 /** What the host broadcasts: everything a helper's panel renders. */
 export interface RemoteState {
@@ -124,6 +133,14 @@ export function newRoomId(): string {
 
 export function newClientId(): string {
   return newRoomId().slice(0, 12);
+}
+
+/**
+ * `/cue/subtitles` for a helper's own OBS: shows the streamer's subtitles, following the
+ * streamer's playback through the room. Needs no OBS connection of its own.
+ */
+export function buildRoomSubtitlesUrl(origin: string, roomId: string, trackId: string): string {
+  return `${origin}/cue/subtitles?track=${encodeURIComponent(trackId)}#room=${roomId}`;
 }
 
 /** `#room=…` from an invite link, or null on the streamer's own panel. */
