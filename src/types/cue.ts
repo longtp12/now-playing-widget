@@ -44,7 +44,8 @@ export interface Cue {
 /**
  * How a playlist song leads into the next: `crossfade` blends the two over `ms`, `cold`
  * starts the next right at the end, `gap` waits `ms` of silence first, and `hold` waits
- * for Play (a mid-set break). `ms` is 0 for cold and hold.
+ * for Play (a mid-set break), then counts down `ms` of lead-in before the next song starts
+ * (0: it starts right away). `ms` is 0 for cold.
  */
 export type CueTransitionType = 'crossfade' | 'cold' | 'gap' | 'hold';
 

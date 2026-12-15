@@ -105,7 +105,7 @@ const FILE_REM = /^REM\s+FILE\s+(.+)$/i;
 /** `REM DURATION ms` inside a TRACK: the length of its song file, or of a blank with no file. */
 const DURATION_REM = /^REM\s+DURATION\s+(\d+)$/i;
 
-/** `REM TRANSITION "crossfade 4000"` (or cold / gap 5000 / hold) inside a TRACK: how it leads into the next. */
+/** `REM TRANSITION "crossfade 4000"` (or cold / gap 5000 / hold / hold 5000) inside a TRACK: how it leads into the next. */
 const TRANSITION_REM = /^REM\s+TRANSITION\s+(.+)$/i;
 
 /** `REM VOLUME 80` inside a TRACK: the song's own fader in percent (see `Cue.volume`). */
@@ -933,6 +933,8 @@ export function withPlaylistTimes(cues: Cue[]): Cue[] {
 export const MIN_CROSSFADE_MS = 500;
 export const MAX_CROSSFADE_MS = 15_000;
 export const MAX_GAP_MS = 600_000;
+/** Longest lead-in after a Hold: the count from pressing Play to the next song. */
+export const MAX_LEAD_IN_MS = 60_000;
 /** What a new playlist row gets when there's no row above it to copy. */
 export const DEFAULT_TRANSITION: CueTransition = { type: 'crossfade', ms: 4_000 };
 
@@ -945,17 +947,18 @@ export function toCueTransition(value: unknown): CueTransition | null {
       return { type: 'crossfade', ms: Math.min(Math.max(ms, MIN_CROSSFADE_MS), MAX_CROSSFADE_MS) };
     case 'gap':
       return { type: 'gap', ms: Math.min(Math.max(ms, 0), MAX_GAP_MS) };
-    case 'cold':
     case 'hold':
-      return { type: value.type, ms: 0 };
+      return { type: 'hold', ms: Math.min(Math.max(ms, 0), MAX_LEAD_IN_MS) };
+    case 'cold':
+      return { type: 'cold', ms: 0 };
     default:
       return null;
   }
 }
 
-/** `crossfade 4000`, `gap 5000`, `cold`, `hold`: the `REM TRANSITION` text. */
+/** `crossfade 4000`, `gap 5000`, `cold`, `hold`, `hold 5000` (a lead-in): the `REM TRANSITION` text. */
 export function formatTransition(t: CueTransition): string {
-  return t.type === 'crossfade' || t.type === 'gap' ? `${t.type} ${t.ms}` : t.type;
+  return t.type === 'crossfade' || t.type === 'gap' || (t.type === 'hold' && t.ms > 0) ? `${t.type} ${t.ms}` : t.type;
 }
 
 function parseTransition(text: string): CueTransition | null {
@@ -963,7 +966,7 @@ function parseTransition(text: string): CueTransition | null {
   return toCueTransition({ type, ms: Number(ms) });
 }
 
-/** Short label for a transition chip: "4 s fade", "cold", "5 s gap", "break". */
+/** Short label for a transition chip: "4 s fade", "cold", "5 s gap", "break", "break, 5 s lead-in". */
 export function describeTransition(t: CueTransition): string {
   const seconds = `${Number((t.ms / 1000).toFixed(1))} s`;
   switch (t.type) {
@@ -974,7 +977,7 @@ export function describeTransition(t: CueTransition): string {
     case 'cold':
       return 'cold start';
     case 'hold':
-      return 'break';
+      return t.ms > 0 ? `break, ${seconds} lead-in` : 'break';
   }
 }
 

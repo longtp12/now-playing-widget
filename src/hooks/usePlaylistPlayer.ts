@@ -685,7 +685,24 @@ export function usePlaylistPlayer({
       const cur = curRef.current;
       setError(null);
       switch (action) {
-        case 'play':
+        case 'play': {
+          // A break whose Hold has a lead-in: count it down, then start the next song.
+          const held = w?.kind === 'hold' ? list[w.nextIndex - 1]?.next : undefined;
+          if (w?.kind === 'hold' && held?.type === 'hold' && held.ms > 0) {
+            const gen = ++genRef.current;
+            clearTimers();
+            await engine.resume();
+            const nextIndex = w.nextIndex;
+            const path = list[nextIndex]?.file?.path;
+            // Load it during the count, so it starts on time.
+            if (path) loadBuffer(path).catch((err: unknown) => setError(message(err, "Couldn't load the next song")));
+            setWait({ kind: 'gap', until: Date.now() + held.ms, nextIndex, leadIn: true });
+            at(engine.now + held.ms / 1000, () => {
+              background(() => (gen === genRef.current ? startSong(nextIndex, 0, 0, true) : undefined), "Couldn't start the next song");
+            });
+            publishNow();
+            return;
+          }
           if (w) return startSong(w.nextIndex, 0, 0, true);
           if (modeRef.current === 'paused' && cur) {
             await engine.resume();
@@ -697,6 +714,7 @@ export function usePlaylistPlayer({
           if (modeRef.current === 'ended' && cur) return startSong(Math.min(cur.index + 1, list.length - 1), 0, 0, true);
           if (modeRef.current === 'playing') return;
           return startSong(0, 0, 0, true);
+        }
         case 'pause':
           if (w?.kind === 'gap') {
             // A gap paused becomes a break: the next song waits for Play.
@@ -723,7 +741,7 @@ export function usePlaylistPlayer({
           return startSong(0, 0, 0, true);
       }
     },
-    [getEngine, startSong, rearmTimers, publishNow, clearTimers, setWait, holdTimers, stopAll],
+    [getEngine, startSong, rearmTimers, publishNow, clearTimers, setWait, holdTimers, stopAll, loadBuffer, at, background],
   );
 
   const doSeek = useCallback(

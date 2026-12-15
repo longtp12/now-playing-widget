@@ -14,7 +14,7 @@ const TYPE_TIPS: Record<CueTransitionType, string> = {
   crossfade: 'Blend into the next song over these seconds',
   cold: 'Start the next song the moment this one ends',
   gap: 'Wait these seconds of silence, then start the next song',
-  hold: 'Stop after this song and wait for Play (a mid-set break)',
+  hold: 'Stop after this song and wait for Play (a mid-set break). Lead-in: seconds from Play to the next song (0 starts it right away)',
 };
 
 /** Length a type starts with when picked, unless it keeps the current one. */
@@ -33,7 +33,7 @@ function changeType(current: CueTransition, type: CueTransitionType): CueTransit
 
 /**
  * "Into next": how a playlist song leads into the one after it. The seconds field is
- * there for crossfades and gaps, and commits when it loses focus or on Enter.
+ * there for crossfades, gaps and a Hold's lead-in, and commits when it loses focus or on Enter.
  */
 export function CueTransitionPicker({
   value,
@@ -47,7 +47,8 @@ export function CueTransitionPicker({
   readonly label: string;
   readonly disabled?: boolean;
 }) {
-  const timed = value.type === 'crossfade' || value.type === 'gap';
+  const hasSeconds = value.type !== 'cold';
+  const unit = value.type === 'hold' ? 'lead-in' : TYPE_LABELS[value.type];
 
   function commitSeconds(text: string) {
     const seconds = Number(text);
@@ -72,7 +73,7 @@ export function CueTransitionPicker({
           </option>
         ))}
       </select>
-      {timed && (
+      {hasSeconds && (
         <label className="flex items-center gap-1 text-xs text-[#888]">
           <input
             // Remounts when the stored value changes, so the field shows it again.
@@ -86,10 +87,10 @@ export function CueTransitionPicker({
             onKeyDown={(e) => {
               if (e.key === 'Enter') commitSeconds(e.currentTarget.value);
             }}
-            aria-label={`${TYPE_LABELS[value.type]} seconds, after ${label}`}
+            aria-label={`${unit} seconds, after ${label}`}
             className={`${FIELD_BASE} w-14 py-1 text-xs text-white`}
           />
-          s
+          {value.type === 'hold' ? 's lead-in' : 's'}
         </label>
       )}
     </div>

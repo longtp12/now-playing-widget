@@ -96,10 +96,10 @@ export function CueProgressBar({ cues, currentIndex, cursorMs, playing, ended, w
       {wait?.kind === 'gap' && gapMs > 0 && (
         <div className="mt-2">
           <div className="mb-1 flex justify-between text-xs text-amber-300">
-            <span>Gap</span>
+            <span>{wait.leadIn ? 'Lead-in' : 'Gap'}</span>
             <span className="font-mono">{Math.ceil(gapLeftMs / 1000)} s</span>
           </div>
-          <div className="relative h-1.5 overflow-hidden rounded-full bg-white/10" aria-label="Gap countdown" role="progressbar">
+          <div className="relative h-1.5 overflow-hidden rounded-full bg-white/10" aria-label={wait.leadIn ? 'Lead-in countdown' : 'Gap countdown'} role="progressbar">
             <div
               className="absolute inset-y-0 left-0 rounded-full bg-amber-400 transition-[width] duration-300 ease-linear"
               style={{ width: percent(gapMs - gapLeftMs, gapMs) }}

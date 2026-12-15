@@ -1418,16 +1418,21 @@ function CueControlPanel({
     return () => clearTimeout(id);
   }, [mode, autoScene, media, cues, currentIndex]);
 
+  /** The lead-in Play counts down before the next song, while a break holds the playlist. */
+  const heldNext = playlistWait?.kind === 'hold' ? cues[playlistWait.nextIndex - 1]?.next : undefined;
+  const breakLeadInMs = heldNext?.type === 'hold' ? heldNext.ms : 0;
+
   /** What happens after the playing song, for the Playback section. */
   function playlistStatus(): string | null {
     if (!playlist) return null;
     if (playlistWait?.kind === 'gap') {
       const left = Math.max(0, Math.ceil((playlistWait.until - Date.now()) / 1000));
-      return `Gap · song ${numbers[playlistWait.nextIndex] ?? playlistWait.nextIndex + 1} starts in ${left} s`;
+      return `${playlistWait.leadIn ? 'Lead-in' : 'Gap'} · song ${numbers[playlistWait.nextIndex] ?? playlistWait.nextIndex + 1} starts in ${left} s`;
     }
     if (playlistWait?.kind === 'hold') {
       const nextCue = cues[playlistWait.nextIndex];
-      return `Break · Play starts ${nextCue?.blank ? 'the next blank' : `song ${numbers[playlistWait.nextIndex]}: ${nextCue?.title ?? ''}`}`;
+      const lead = breakLeadInMs > 0 ? ` after a ${Number((breakLeadInMs / 1000).toFixed(1))} s lead-in` : '';
+      return `Break · Play starts ${nextCue?.blank ? 'the next blank' : `song ${numbers[playlistWait.nextIndex]}: ${nextCue?.title ?? ''}`}${lead}`;
     }
     const cue = cues[currentIndex];
     const after = cues[currentIndex + 1];
@@ -1439,7 +1444,10 @@ function CueControlPanel({
     }
     const t = effectiveTransition(cue);
     const what = after.blank ? 'the next blank' : `song ${numbers[currentIndex + 1]}`;
-    if (t.type === 'hold') return `Then a break: stops after this song, Play starts ${what}`;
+    if (t.type === 'hold') {
+      const lead = t.ms > 0 ? ` after a ${Number((t.ms / 1000).toFixed(1))} s lead-in` : '';
+      return `Then a break: stops after this song, Play starts ${what}${lead}`;
+    }
     if (t.type === 'gap') return `Then a ${describeTransition(t)}, then ${what}`;
     const at = t.type === 'crossfade' ? after.startMs : cue.startMs + (cue.file?.durationMs ?? 0);
     const left = cursor !== null ? formatCueTime(Math.max(0, at - cursor)) : '';
@@ -1585,7 +1593,7 @@ function CueControlPanel({
                 {playlistWait && (
                   <button type="button" onClick={() => runPlayback(() => mediaAction('play'))} className={PRIMARY_BUTTON}>
                     <Play size={14} />
-                    Start now
+                    {playlistWait.kind === 'hold' && breakLeadInMs > 0 ? 'Play' : 'Start now'}
                   </button>
                 )}
                 {playlistWait?.kind === 'gap' && (

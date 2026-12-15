@@ -31,8 +31,13 @@ export function fadeGains(t: number): { outVolume: number; inVolume: number } {
   return { outVolume: Math.cos((x * Math.PI) / 2), inVolume: Math.sin((x * Math.PI) / 2) };
 }
 
-/** A song waiting to start: counting down a gap, or held for Play (a break). */
-export type PlaylistWait = { kind: 'gap'; until: number; nextIndex: number } | { kind: 'hold'; nextIndex: number };
+/**
+ * A song waiting to start: counting down a gap, or held for Play (a break). `leadIn` marks
+ * a countdown that Play started after a break (a Hold with a lead-in), not a gap.
+ */
+export type PlaylistWait =
+  | { kind: 'gap'; until: number; nextIndex: number; leadIn?: boolean }
+  | { kind: 'hold'; nextIndex: number };
 
 /**
  * Which control panel plays the audio. Only a panel whose audio is armed (Play audio
@@ -73,7 +78,11 @@ function toWait(value: unknown): PlaylistWait | null {
   const v = value as Record<string, unknown>;
   if (typeof v.nextIndex !== 'number') return null;
   if (v.kind === 'hold') return { kind: 'hold', nextIndex: v.nextIndex };
-  if (v.kind === 'gap' && typeof v.until === 'number') return { kind: 'gap', until: v.until, nextIndex: v.nextIndex };
+  if (v.kind === 'gap' && typeof v.until === 'number') {
+    return v.leadIn === true
+      ? { kind: 'gap', until: v.until, nextIndex: v.nextIndex, leadIn: true }
+      : { kind: 'gap', until: v.until, nextIndex: v.nextIndex };
+  }
   return null;
 }
 
