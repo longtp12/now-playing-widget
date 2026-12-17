@@ -20,6 +20,7 @@ import { StreamBannerControl } from "./pages/StreamBannerControl";
 import { CueControl } from "./pages/CueControl";
 import { CueStage } from "./pages/CueStage";
 import { CueSubtitlesOverlay } from "./pages/CueSubtitlesOverlay";
+import { AmperoTones } from "./pages/AmperoTones";
 import type { NowPlayingTrack } from "./hooks/useLastFmNowPlaying";
 
 /** Visual-variant param: ?style=default|compact|overlay */
@@ -184,6 +185,14 @@ function App() {
       <Route path="/cue/control" element={<CueControl />} />
       <Route path="/cue/stage" element={<CueStage />} />
       <Route path="/cue/subtitles" element={<CueSubtitlesOverlay />} />
+      <Route
+        path="/ampero"
+        element={
+          <RequireAuth>
+            <AmperoTones />
+          </RequireAuth>
+        }
+      />
       <Route
         path="/stream-banner/control"
         element={

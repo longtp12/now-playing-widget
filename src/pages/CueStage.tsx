@@ -1,7 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { FastForward, Maximize, Minimize, Pause, Play, Rewind, SkipBack, SkipForward, SlidersHorizontal, Square } from 'lucide-react';
+import { CueAmperoTone } from '../components/CueAmperoTone';
 import { CueNowNext } from '../components/CueNowNext';
 import { CueProgressBar } from '../components/CueProgressBar';
+import { useStoredPatchNames } from '../hooks/useAmpero';
 import { useConfirm } from '../hooks/useConfirm';
 import { mediaCursorNow, useObs, type ObsStatus } from '../hooks/useObs';
 import { useTicker } from '../hooks/useTicker';
@@ -122,6 +124,7 @@ export function CueStage() {
   const { status, error, media, mediaError, show, showLoaded, mediaAction, seekMedia, nudgeMedia, playlistWait } = useObs(conn);
   const fullscreen = useFullscreen();
   useScreenWakeLock();
+  const patchNames = useStoredPatchNames();
 
   const playing = media?.state === 'playing';
   useTicker(true, playing || playlistWait?.kind === 'gap' ? 250 : 1000);
@@ -239,6 +242,8 @@ export function CueStage() {
               }
             />
           </div>
+
+          <CueAmperoTone cues={cues} currentIndex={currentIndex} cursorMs={cursor} names={patchNames} />
 
           <div className="shrink-0">
             <CueProgressBar

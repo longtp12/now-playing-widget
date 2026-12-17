@@ -1,3 +1,5 @@
+import type { AmperoTone } from './ampero';
+
 /** One song in a cue sheet: where it starts in the show video. */
 export interface Cue {
   /** 1-based position in the cue sheet; also the `#n` shown in the queue strip. */
@@ -39,6 +41,8 @@ export interface Cue {
    * replaces (the master doesn't scale it). Missing: the song follows the master volume.
    */
   volume?: number;
+  /** The Hotone Ampero tone for this song: patch, start scene, scene changes during it. */
+  ampero?: AmperoTone;
 }
 
 /**

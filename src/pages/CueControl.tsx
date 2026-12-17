@@ -133,6 +133,9 @@ import {
   SectionLabel,
 } from '../components/cuePanelUi';
 import { useConfirm } from '../hooks/useConfirm';
+import { useAmpero } from '../hooks/useAmpero';
+import { useAmperoCueSwitching } from '../hooks/useAmperoSwitching';
+import { AmperoStatusBar } from '../components/AmperoPanel';
 import { PopoverMenu, RowMenuItem } from '../components/RowOverflowMenu';
 
 // ── Shared styles ─────────────────────────────────────────────────────────────
@@ -881,6 +884,8 @@ interface CueControlPanelProps {
   /** Streamer's panel only: whether this panel plays the playlist's audio right now. */
   readonly drivingPlaylist?: boolean;
   /** Sections after the song list (the streamer's remote-helper and overlay URL sections). */
+  /** Shown under the player: the Ampero status, on the streamer's panel. */
+  readonly pedal?: ReactNode;
   readonly children?: ReactNode;
 }
 
@@ -902,6 +907,7 @@ function CueControlPanel({
   playlistError = null,
   playlistWait = null,
   drivingPlaylist = false,
+  pedal,
   children,
 }: CueControlPanelProps) {
   const {
@@ -1459,6 +1465,7 @@ function CueControlPanel({
         </section>
 
         {playlist && playlistPlayer && <CuePlayerPanel player={playlistPlayer} />}
+        {pedal && <div className="mb-6">{pedal}</div>}
 
         {/* ── Playback ── */}
         {connected && (sourceName || playlist) && (
@@ -2275,6 +2282,20 @@ function LocalCueControl() {
   }, []);
   const host = useCueRoomHost({ obs, autoScene, setAutoScene: changeAutoScene });
 
+  // The Ampero follows the show: a playlist from the panel playing its audio, a video show from here.
+  const ampero = useAmpero({ switching: true });
+  const playlistShow = isPlaylistShow(obs.show);
+  useAmperoCueSwitching({
+    ampero,
+    cues: obs.show?.cues ?? NO_CUES,
+    media: obs.media,
+    enabled: !playlistShow || obs.drivingPlaylist,
+  });
+  const amperoNote =
+    playlistShow && !obs.drivingPlaylist && ampero.link === 'connected'
+      ? 'Switches from the panel playing the audio'
+      : undefined;
+
   // A function declaration so useObs can take it above; it only runs on OBS events,
   // after this render's `obs` exists.
   function followSceneRename(from: string, to: string) {
@@ -2310,6 +2331,7 @@ function LocalCueControl() {
       playlistError={obs.playlistError}
       playlistWait={obs.playlistWait}
       drivingPlaylist={obs.drivingPlaylist}
+      pedal={<AmperoStatusBar ampero={ampero} note={amperoNote} />}
     >
       <RemoteHelpersSection host={host} connected={obs.status === 'connected'} />
       <OverlayUrlsSection conn={conn} />

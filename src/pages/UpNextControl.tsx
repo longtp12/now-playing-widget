@@ -1,4 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { useAmpero } from '../hooks/useAmpero';
+import { useAmperoSongSwitching } from '../hooks/useAmperoSwitching';
+import { AmperoStatusBar } from '../components/AmperoPanel';
 import { exportSetlist, importSetlist, mergeSongLists, getVisibleSongs } from '../lib/setlistIO';
 import {
   DndContext,
@@ -618,6 +621,14 @@ export function UpNextControl() {
   // Same song the Now Playing overlay shows: the first one that is not secret.
   const currentSongId = getVisibleSongs(songs)[0]?.id ?? null;
 
+  // The Ampero switches to the current song's tone when the song changes (Done, reorder…).
+  const ampero = useAmpero({ switching: true });
+  useAmperoSongSwitching({
+    ampero,
+    songId: currentSongId,
+    tone: songs.find((s) => s.id === currentSongId)?.ampero,
+  });
+
   // Manual refresh — iOS can leave the PWA's realtime websocket dead after backgrounding,
   // otherwise requiring a full app restart to see changes made from another device.
   const [refreshing, setRefreshing] = useState(false);
@@ -855,6 +866,12 @@ export function UpNextControl() {
           </Tooltip>
         </div>
       </div>
+
+      {ampero.link !== 'unsupported' && (
+        <div className="mb-3">
+          <AmperoStatusBar ampero={ampero} />
+        </div>
+      )}
 
       <SetlistSwitcher
         lists={lists}

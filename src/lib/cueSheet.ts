@@ -1,6 +1,8 @@
 import type { Cue, CueFile, CuePlayer, CueShow, CueShowKind, CueTransition } from '../types/cue';
 import type { SetlistSong } from '../types/upnext';
 import { sharedArtUrl } from './coverArt';
+import type { AmperoTone } from '../types/ampero';
+import { toAmperoTone } from './ampero';
 import { songKey } from './rediscoverIO';
 
 export interface CueParseError {
@@ -666,6 +668,8 @@ export interface CueDraftRow {
   breakMs?: number;
   /** Playlist rows with a file: the song's own fader, 0–1 (see `Cue.volume`). Missing: follows the master. */
   volume?: number;
+  /** The Ampero tone (see `Cue.ampero`). */
+  ampero?: AmperoTone;
 }
 
 let nextDraftRowId = 0;
@@ -700,6 +704,7 @@ export function cuesToDraftRows(cues: Cue[]): CueDraftRow[] {
       ...(cue.next ? { next: { ...cue.next } } : {}),
       ...(cue.breakMs ? { breakMs: cue.breakMs } : {}),
       ...(cue.volume !== undefined ? { volume: cue.volume } : {}),
+      ...(cue.ampero ? { ampero: cue.ampero } : {}),
     }),
   );
 }
@@ -743,6 +748,7 @@ export function draftRowsToCues(
       scene: row.scene,
       blank: row.blank,
       roles: cleanRoles(row.roles, players),
+      ...withAmpero(row.blank ? undefined : row.ampero),
     }));
   return { cues, problems };
 }
@@ -818,6 +824,7 @@ export function toCueShow(value: unknown): CueShow | null {
       ...(kind === 'playlist' && file ? { file, next: toCueTransition(raw.next) ?? legacyNext } : {}),
       ...(kind === 'playlist' && file && toSongVolume(raw.volume) !== undefined ? { volume: toSongVolume(raw.volume) } : {}),
       ...(kind === 'playlist' && !file && blank && toBreakMs(raw.breakMs) ? { breakMs: toBreakMs(raw.breakMs) } : {}),
+      ...withAmpero(blank && !file ? undefined : raw.ampero),
     });
   }
   const show: CueShow = {
@@ -838,6 +845,12 @@ export function toCueShow(value: unknown): CueShow | null {
 export function toBreakMs(value: unknown): number | undefined {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return undefined;
   return Math.min(Math.round(value), MAX_BREAK_MS);
+}
+
+/** `{ ampero }` for a valid tone, `{}` otherwise, to spread into a cue. */
+function withAmpero(value: unknown): { ampero?: AmperoTone } {
+  const ampero = toAmperoTone(value);
+  return ampero ? { ampero } : {};
 }
 
 /** A song's own fader (`Cue.volume`), clamped to 0–1 and rounded to 1 %; undefined when unreadable. */
@@ -1080,6 +1093,7 @@ export function playlistRowsToCues(
       file: { path, durationMs },
       next: toCueTransition(row.next) ?? DEFAULT_TRANSITION,
       ...(toSongVolume(row.volume) !== undefined ? { volume: toSongVolume(row.volume) } : {}),
+      ...withAmpero(row.ampero),
     });
   }
   return { cues: withPlaylistTimes(cues), problems };

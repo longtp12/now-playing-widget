@@ -1,3 +1,5 @@
+import type { AmperoTone } from './ampero';
+
 export interface GuestSpotlightState {
   /** Creator's display name. */
   displayName: string | null;
@@ -32,6 +34,8 @@ export interface SetlistSong {
    * secret, edit title/artist/art) must leave it untouched.
    */
   youtubeVideoId?: string | null;
+  /** The Hotone Ampero patch and start scene to switch to when this song becomes the current one. */
+  ampero?: AmperoTone;
 }
 
 /** One archival record of a song being marked "Done" during a stream. */

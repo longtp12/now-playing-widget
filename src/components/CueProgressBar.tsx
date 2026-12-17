@@ -1,3 +1,5 @@
+import type { CSSProperties } from 'react';
+import { describeChange } from '../lib/ampero';
 import { crossfadeOverlapMs, cueLengthMs, formatCueTime } from '../lib/cueSheet';
 import type { PlaylistWait } from '../lib/playlistPlayer';
 import type { Cue } from '../types/cue';
@@ -9,6 +11,10 @@ function percent(part: number, whole: number): string {
 const SEGMENT_PAST = 'bg-white/25';
 const SEGMENT_FUTURE = 'bg-white/10';
 const SEGMENT_BLANK = 'bg-white/[0.04]';
+// Ampero tone flags on the song bar: purple loads a patch, blue changes the scene.
+const TONE_TICK = 'pointer-events-none absolute inset-y-0 left-[var(--x)] w-0.5 -translate-x-1/2';
+const TONE_TICK_PATCH = `${TONE_TICK} bg-violet-400`;
+const TONE_TICK_SCENE = `${TONE_TICK} bg-sky-400`;
 
 interface CueProgressBarProps {
   readonly cues: Cue[];
@@ -69,6 +75,18 @@ export function CueProgressBar({ cues, currentIndex, cursorMs, playing, ended, w
               }`}
               style={{ width: percent(shownElapsed, lengthMs) }}
             />
+            {cue.ampero?.marks?.map(
+              (m) =>
+                m.atMs > 0 &&
+                m.atMs < lengthMs && (
+                  <div
+                    key={m.atMs}
+                    className={m.patch !== undefined ? TONE_TICK_PATCH : TONE_TICK_SCENE}
+                    style={{ '--x': percent(m.atMs, lengthMs) } as CSSProperties}
+                    title={`Ampero ${describeChange(m)} at ${formatCueTime(m.atMs)}`}
+                  />
+                ),
+            )}
           </div>
           <div className="mt-1 flex justify-between text-[11px] text-[#666]">
             <span>
