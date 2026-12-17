@@ -3,9 +3,9 @@ import { amperoStepAt, patchLabel, type AmperoStep } from '../lib/ampero';
 import { formatCueTime } from '../lib/cueSheet';
 import type { Cue } from '../types/cue';
 
-const LABEL = 'shrink-0 text-[length:clamp(11px,0.8vw,14px)] font-semibold tracking-wider text-[#666] uppercase';
-const NOW_TEXT = 'min-w-0 truncate text-[length:clamp(18px,1.8vw,34px)] font-semibold';
-const NEXT_TEXT = 'min-w-0 truncate text-[length:clamp(15px,1.3vw,24px)] text-[#aaa]';
+const LABEL = 'shrink-0 text-[length:clamp(11px,0.8cqw,14px)] font-semibold tracking-wider text-[#666] uppercase';
+const NOW_TEXT = 'min-w-0 truncate text-[length:clamp(18px,1.8cqw,34px)] font-semibold';
+const NEXT_TEXT = 'min-w-0 truncate text-[length:clamp(15px,1.3cqw,24px)] text-[#aaa]';
 
 /** "A5-2 Lead · Scene 2", or "Scene 3" when the patch stays. */
 function describeStep(step: Pick<AmperoStep, 'patch' | 'scene'>, names: ReadonlyArray<string> | null): string {
@@ -61,9 +61,9 @@ export function CueAmperoTone({
   const inMs = next && cursorMs !== null && currentIndex >= 0 ? next.atMs - cursorMs : null;
 
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-x-[clamp(16px,2vw,40px)] gap-y-2 rounded-xl border border-[#2a2a2a] bg-[#161616] px-[clamp(12px,1.4vw,24px)] py-[clamp(8px,1.2vh,16px)]">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-[clamp(16px,2cqw,40px)] gap-y-2 rounded-xl border border-[#2a2a2a] bg-[#161616] px-[clamp(12px,1.4cqw,24px)] py-[clamp(8px,1.2vh,16px)]">
       <div className="flex min-w-0 items-center gap-3">
-        <Guitar className="size-[clamp(18px,1.6vw,28px)] shrink-0 text-violet-300" aria-hidden="true" />
+        <Guitar className="size-[clamp(18px,1.6cqw,28px)] shrink-0 text-violet-300" aria-hidden="true" />
         <span className={LABEL}>Tone</span>
         {now ? (
           <span className={`${NOW_TEXT} text-white`}>{describeStep(now, names)}</span>
@@ -82,7 +82,7 @@ export function CueAmperoTone({
             )}
           </span>
           {inMs !== null && inMs >= 0 && (
-            <span className="shrink-0 font-mono text-[length:clamp(15px,1.3vw,24px)] text-amber-300 tabular-nums">
+            <span className="shrink-0 font-mono text-[length:clamp(15px,1.3cqw,24px)] text-amber-300 tabular-nums">
               in {formatCueTime(inMs)}
             </span>
           )}

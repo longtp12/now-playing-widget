@@ -50,3 +50,44 @@ export function storeFlag(key: string, on: boolean) {
     // Not remembering it is fine.
   }
 }
+
+const STAGE_LAYOUT_STORAGE_KEY = 'cueStage.fullscreenLayout';
+export const STAGE_WIDTH_MIN = 40;
+export const STAGE_WIDTH_MAX = 100;
+
+/** How much of the screen /cue/stage fills in full screen, leaving the rest free for a chat dock. */
+export interface StageLayout {
+  /** Percent of the screen width. */
+  readonly widthPct: number;
+  /** Which side the free space (the chat dock) is on. */
+  readonly dockSide: 'left' | 'right';
+}
+
+const DEFAULT_STAGE_LAYOUT: StageLayout = { widthPct: STAGE_WIDTH_MAX, dockSide: 'right' };
+
+export function loadStageLayout(): StageLayout {
+  try {
+    const raw = localStorage.getItem(STAGE_LAYOUT_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<StageLayout>;
+      return {
+        widthPct:
+          typeof parsed.widthPct === 'number'
+            ? Math.min(STAGE_WIDTH_MAX, Math.max(STAGE_WIDTH_MIN, parsed.widthPct))
+            : DEFAULT_STAGE_LAYOUT.widthPct,
+        dockSide: parsed.dockSide === 'left' ? 'left' : 'right',
+      };
+    }
+  } catch {
+    // Storage blocked or corrupt: fall back to the defaults.
+  }
+  return DEFAULT_STAGE_LAYOUT;
+}
+
+export function storeStageLayout(layout: StageLayout) {
+  try {
+    localStorage.setItem(STAGE_LAYOUT_STORAGE_KEY, JSON.stringify(layout));
+  } catch {
+    // Not remembering it is fine.
+  }
+}

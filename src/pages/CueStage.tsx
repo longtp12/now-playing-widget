@@ -1,5 +1,18 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { FastForward, Maximize, Minimize, Pause, Play, Rewind, SkipBack, SkipForward, SlidersHorizontal, Square } from 'lucide-react';
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  FastForward,
+  Maximize,
+  Minimize,
+  PanelLeft,
+  PanelRight,
+  Pause,
+  Play,
+  Rewind,
+  SkipBack,
+  SkipForward,
+  SlidersHorizontal,
+  Square,
+} from 'lucide-react';
 import { CueAmperoTone } from '../components/CueAmperoTone';
 import { CueNowNext } from '../components/CueNowNext';
 import { CueProgressBar } from '../components/CueProgressBar';
@@ -7,7 +20,18 @@ import { useStoredPatchNames } from '../hooks/useAmpero';
 import { useConfirm } from '../hooks/useConfirm';
 import { mediaCursorNow, useObs, type ObsStatus } from '../hooks/useObs';
 import { useTicker } from '../hooks/useTicker';
-import { LEAD_IN_MS, LEAD_IN_STORAGE_KEY, NUDGE_MS, loadConnection, loadFlag } from '../lib/cuePrefs';
+import {
+  LEAD_IN_MS,
+  LEAD_IN_STORAGE_KEY,
+  NUDGE_MS,
+  STAGE_WIDTH_MAX,
+  STAGE_WIDTH_MIN,
+  loadConnection,
+  loadFlag,
+  loadStageLayout,
+  storeStageLayout,
+  type StageLayout,
+} from '../lib/cuePrefs';
 import { currentCueIndex, isPlaylistShow, songNumbers } from '../lib/cueSheet';
 import type { Cue, CuePlayer } from '../types/cue';
 
@@ -28,7 +52,7 @@ const DOT_LABEL: Record<ObsStatus, string> = {
 
 // Shape only — pair with exactly one color set below.
 const STAGE_BUTTON =
-  'flex min-w-0 flex-1 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border bg-transparent py-[clamp(10px,2.2vh,30px)] text-[length:clamp(12px,1.1vw,20px)] font-semibold disabled:cursor-default disabled:opacity-40';
+  'flex min-w-0 flex-1 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border bg-transparent py-[clamp(10px,2.2vh,30px)] text-[length:clamp(12px,1.1cqw,20px)] font-semibold disabled:cursor-default disabled:opacity-40';
 type ButtonTone = 'idle' | 'play' | 'danger' | 'armed';
 const BUTTON_TONE: Record<ButtonTone, string> = {
   idle: 'border-white/15 text-[#aaa] enabled:hover:bg-white/5 enabled:hover:text-white',
@@ -36,16 +60,16 @@ const BUTTON_TONE: Record<ButtonTone, string> = {
   danger: 'border-red-500/40 text-red-400 enabled:hover:bg-red-500/10',
   armed: 'border-amber-400/70 bg-amber-400/10 text-amber-300',
 };
-const BUTTON_ICON = 'size-[clamp(20px,2vw,36px)]';
+const BUTTON_ICON = 'size-[clamp(20px,2cqw,36px)]';
 
 // Start now / Hold on the Up next card.
 const WAIT_BUTTON =
-  'flex cursor-pointer items-center gap-2 rounded-lg border px-[clamp(12px,1.4vw,24px)] py-[clamp(8px,1.2vh,16px)] text-[length:clamp(14px,1.2vw,22px)] font-semibold';
+  'flex cursor-pointer items-center gap-2 rounded-lg border px-[clamp(12px,1.4cqw,24px)] py-[clamp(8px,1.2vh,16px)] text-[length:clamp(14px,1.2cqw,22px)] font-semibold';
 const WAIT_PRIMARY = `${WAIT_BUTTON} border-green-500 bg-green-500 text-[#0b0b0b] hover:bg-green-400`;
 const WAIT_GHOST = `${WAIT_BUTTON} border-white/15 bg-transparent text-[#aaa] hover:text-white`;
 
 const TOP_LINK =
-  'flex cursor-pointer items-center gap-1.5 rounded-md border border-white/10 bg-transparent px-2.5 py-1.5 text-[length:clamp(13px,0.9vw,16px)] text-[#aaa] no-underline hover:text-white';
+  'flex cursor-pointer items-center gap-1.5 rounded-md border border-white/10 bg-transparent px-2.5 py-1.5 text-[length:clamp(13px,0.9cqw,16px)] text-[#aaa] no-underline hover:text-white';
 
 function StageButton({
   tone,
@@ -125,6 +149,21 @@ export function CueStage() {
   const fullscreen = useFullscreen();
   useScreenWakeLock();
   const patchNames = useStoredPatchNames();
+  // In full screen the stage can give up part of the screen to a chat dock.
+  const [layout, setLayout] = useState<StageLayout>(loadStageLayout);
+  function updateLayout(next: StageLayout) {
+    setLayout(next);
+    storeStageLayout(next);
+  }
+  const widthPct = fullscreen.on ? layout.widthPct : 100;
+  // The slider sits in the stage it resizes, so a live resize would move it under the
+  // pointer. Show the value while dragging and resize once the slider is let go.
+  const [draftWidth, setDraftWidth] = useState<number | null>(null);
+  function commitWidth() {
+    if (draftWidth === null) return;
+    updateLayout({ ...layout, widthPct: draftWidth });
+    setDraftWidth(null);
+  }
 
   const playing = media?.state === 'playing';
   useTicker(true, playing || playlistWait?.kind === 'gap' ? 250 : 1000);
@@ -179,138 +218,192 @@ export function CueStage() {
         : null;
 
   return (
-    <div className="flex h-dvh flex-col gap-[clamp(12px,2vh,32px)] overflow-hidden bg-[#0b0b0b] px-[clamp(16px,2.5vw,48px)] py-[clamp(12px,2vh,32px)] text-white">
+    <div
+      className={`flex h-dvh overflow-hidden bg-[#0b0b0b] text-white ${layout.dockSide === 'left' ? 'justify-end' : 'justify-start'}`}
+    >
       <style>{`html, body { width: 100%; height: 100%; margin: 0; }`}</style>
+      {/* Sizes inside use cqw, so they follow the stage's width rather than the screen's. */}
+      <div
+        className="@container h-full w-[var(--stage-w)] shrink-0"
+        style={{ '--stage-w': `${widthPct}%` } as CSSProperties}
+      >
+        <div className="flex h-full flex-col gap-[clamp(12px,2vh,32px)] px-[clamp(16px,2.5cqw,48px)] py-[clamp(12px,2vh,32px)]">
+          {/* Top bar */}
+          <div className="flex shrink-0 items-center justify-between gap-4 text-[length:clamp(13px,1cqw,18px)] text-[#888]">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className={`inline-block size-2 shrink-0 rounded-full ${DOT[status]}`} />
+              <span className="truncate">
+                {DOT_LABEL[status]}
+                {show?.name ? ` · ${show.name}` : ''}
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-3">
+              {fullscreen.on && (
+                <div className="flex items-center gap-2">
+                  <label className="flex items-center gap-2 text-[length:clamp(13px,0.9cqw,16px)] text-[#aaa]">
+                    Width
+                    <input
+                      type="range"
+                      min={STAGE_WIDTH_MIN}
+                      max={STAGE_WIDTH_MAX}
+                      step={1}
+                      value={draftWidth ?? layout.widthPct}
+                      onChange={(e) => setDraftWidth(Number(e.target.value))}
+                      onPointerUp={commitWidth}
+                      onKeyUp={commitWidth}
+                      onBlur={commitWidth}
+                      className="w-[120px] cursor-pointer accent-[#aaa]"
+                    />
+                    <span className="w-[4ch] text-right font-mono tabular-nums">{draftWidth ?? layout.widthPct}%</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateLayout({
+                        ...layout,
+                        dockSide: layout.dockSide === 'left' ? 'right' : 'left',
+                      })
+                    }
+                    title={`Chat space on the ${layout.dockSide}. Click to move it to the ${layout.dockSide === 'left' ? 'right' : 'left'}.`}
+                    className={TOP_LINK}
+                  >
+                    {layout.dockSide === 'left' ? <PanelLeft size={14} /> : <PanelRight size={14} />}
+                    Chat {layout.dockSide}
+                  </button>
+                </div>
+              )}
+              <span className="font-mono text-[length:clamp(15px,1.4cqw,26px)] text-[#aaa] tabular-nums">
+                {new Date().toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </span>
+              <a href="/cue/control" target="_blank" rel="noreferrer" className={TOP_LINK}>
+                <SlidersHorizontal size={14} />
+                Control panel
+              </a>
+              <button type="button" onClick={fullscreen.toggle} className={TOP_LINK}>
+                {fullscreen.on ? <Minimize size={14} /> : <Maximize size={14} />}
+                {fullscreen.on ? 'Exit full screen' : 'Full screen'}
+              </button>
+            </div>
+          </div>
 
-      {/* Top bar */}
-      <div className="flex shrink-0 items-center justify-between gap-4 text-[length:clamp(13px,1vw,18px)] text-[#888]">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className={`inline-block size-2 shrink-0 rounded-full ${DOT[status]}`} />
-          <span className="truncate">
-            {DOT_LABEL[status]}
-            {show?.name ? ` · ${show.name}` : ''}
-          </span>
-        </div>
-        <div className="flex shrink-0 items-center gap-3">
-          <span className="font-mono text-[length:clamp(15px,1.4vw,26px)] text-[#aaa] tabular-nums">
-            {new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-          </span>
-          <a href="/cue/control" target="_blank" rel="noreferrer" className={TOP_LINK}>
-            <SlidersHorizontal size={14} />
-            Control panel
-          </a>
-          <button type="button" onClick={fullscreen.toggle} className={TOP_LINK}>
-            {fullscreen.on ? <Minimize size={14} /> : <Maximize size={14} />}
-            {fullscreen.on ? 'Exit full screen' : 'Full screen'}
-          </button>
+          {message ? (
+            <div className="flex flex-1 items-center justify-center text-center text-[length:clamp(18px,2cqw,32px)] text-[#888]">
+              {message}
+            </div>
+          ) : (
+            <>
+              <div className="flex min-h-0 flex-1 flex-col justify-center">
+                <CueNowNext
+                  size="stage"
+                  cues={cues}
+                  players={players}
+                  numbers={numbers}
+                  songCount={songCount}
+                  currentIndex={currentIndex}
+                  cursorMs={cursor}
+                  media={media}
+                  wait={playlistWait}
+                  playlist={playlist}
+                  actions={
+                    playlistWait && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => runPlayback(() => mediaAction('play'))}
+                          className={WAIT_PRIMARY}
+                        >
+                          <Play className={BUTTON_ICON} />
+                          Start now
+                        </button>
+                        {playlistWait.kind === 'gap' && (
+                          <button
+                            type="button"
+                            onClick={() => runPlayback(() => mediaAction('pause'))}
+                            className={WAIT_GHOST}
+                          >
+                            <Pause className={BUTTON_ICON} />
+                            Hold
+                          </button>
+                        )}
+                      </>
+                    )
+                  }
+                />
+              </div>
+
+              <CueAmperoTone cues={cues} currentIndex={currentIndex} cursorMs={cursor} names={patchNames} />
+
+              <div className="shrink-0">
+                <CueProgressBar
+                  cues={cues}
+                  currentIndex={currentIndex}
+                  cursorMs={cursor}
+                  playing={playing}
+                  ended={media?.ended === true}
+                  wait={playlistWait}
+                  numbers={numbers}
+                  totalMs={media?.durationMs ?? null}
+                />
+              </div>
+
+              <div className="flex shrink-0 gap-[clamp(8px,1cqw,16px)]">
+                <StageButton
+                  tone={armed === 'prev' ? 'armed' : 'idle'}
+                  disabled={!canControl || songIndex <= 0}
+                  onClick={() => confirm('prev', () => jumpTo(songIndex - 1))}
+                  icon={<SkipBack className={BUTTON_ICON} />}
+                  label={armed === 'prev' ? 'Confirm' : 'Previous'}
+                />
+                <StageButton
+                  tone="idle"
+                  disabled={!canControl || media?.state === 'stopped'}
+                  onClick={() => runPlayback(() => nudgeMedia(-NUDGE_MS))}
+                  icon={<Rewind className={BUTTON_ICON} />}
+                  label={`${NUDGE_MS / 1000} s`}
+                />
+                <StageButton
+                  tone="play"
+                  disabled={!canControl}
+                  onClick={togglePlay}
+                  icon={playing ? <Pause className={BUTTON_ICON} /> : <Play className={BUTTON_ICON} />}
+                  label={playing ? 'Pause' : 'Play'}
+                  className="grow-[1.6]"
+                />
+                <StageButton
+                  tone="idle"
+                  disabled={!canControl || media?.state === 'stopped'}
+                  onClick={() => runPlayback(() => nudgeMedia(NUDGE_MS))}
+                  icon={<FastForward className={BUTTON_ICON} />}
+                  label={`${NUDGE_MS / 1000} s`}
+                />
+                <StageButton
+                  tone={armed === 'next' ? 'armed' : 'idle'}
+                  disabled={!canControl || songIndex >= cues.length - 1}
+                  onClick={() => confirm('next', () => jumpTo(songIndex + 1))}
+                  icon={<SkipForward className={BUTTON_ICON} />}
+                  label={armed === 'next' ? 'Confirm' : 'Next'}
+                />
+                <StageButton
+                  tone={armed === 'stop' ? 'armed' : 'danger'}
+                  disabled={!canControl || media?.state === 'stopped'}
+                  onClick={() => confirm('stop', () => runPlayback(() => mediaAction('stop')))}
+                  icon={<Square className={BUTTON_ICON} />}
+                  label={armed === 'stop' ? 'Confirm' : 'Stop'}
+                />
+              </div>
+            </>
+          )}
+
+          {(problem || armed) && (
+            <p className={`m-0 shrink-0 text-center text-[13px] ${problem ? 'text-red-400' : 'text-amber-300'}`}>
+              {problem ?? 'Click again to confirm. It changes the show live.'}
+            </p>
+          )}
         </div>
       </div>
-
-      {message ? (
-        <div className="flex flex-1 items-center justify-center text-center text-[length:clamp(18px,2vw,32px)] text-[#888]">
-          {message}
-        </div>
-      ) : (
-        <>
-          <div className="flex min-h-0 flex-1 flex-col justify-center">
-            <CueNowNext
-              size="stage"
-              cues={cues}
-              players={players}
-              numbers={numbers}
-              songCount={songCount}
-              currentIndex={currentIndex}
-              cursorMs={cursor}
-              media={media}
-              wait={playlistWait}
-              playlist={playlist}
-              actions={
-                playlistWait && (
-                  <>
-                    <button type="button" onClick={() => runPlayback(() => mediaAction('play'))} className={WAIT_PRIMARY}>
-                      <Play className={BUTTON_ICON} />
-                      Start now
-                    </button>
-                    {playlistWait.kind === 'gap' && (
-                      <button type="button" onClick={() => runPlayback(() => mediaAction('pause'))} className={WAIT_GHOST}>
-                        <Pause className={BUTTON_ICON} />
-                        Hold
-                      </button>
-                    )}
-                  </>
-                )
-              }
-            />
-          </div>
-
-          <CueAmperoTone cues={cues} currentIndex={currentIndex} cursorMs={cursor} names={patchNames} />
-
-          <div className="shrink-0">
-            <CueProgressBar
-              cues={cues}
-              currentIndex={currentIndex}
-              cursorMs={cursor}
-              playing={playing}
-              ended={media?.ended === true}
-              wait={playlistWait}
-              numbers={numbers}
-              totalMs={media?.durationMs ?? null}
-            />
-          </div>
-
-          <div className="flex shrink-0 gap-[clamp(8px,1vw,16px)]">
-            <StageButton
-              tone={armed === 'prev' ? 'armed' : 'idle'}
-              disabled={!canControl || songIndex <= 0}
-              onClick={() => confirm('prev', () => jumpTo(songIndex - 1))}
-              icon={<SkipBack className={BUTTON_ICON} />}
-              label={armed === 'prev' ? 'Confirm' : 'Previous'}
-            />
-            <StageButton
-              tone="idle"
-              disabled={!canControl || media?.state === 'stopped'}
-              onClick={() => runPlayback(() => nudgeMedia(-NUDGE_MS))}
-              icon={<Rewind className={BUTTON_ICON} />}
-              label={`${NUDGE_MS / 1000} s`}
-            />
-            <StageButton
-              tone="play"
-              disabled={!canControl}
-              onClick={togglePlay}
-              icon={playing ? <Pause className={BUTTON_ICON} /> : <Play className={BUTTON_ICON} />}
-              label={playing ? 'Pause' : 'Play'}
-              className="grow-[1.6]"
-            />
-            <StageButton
-              tone="idle"
-              disabled={!canControl || media?.state === 'stopped'}
-              onClick={() => runPlayback(() => nudgeMedia(NUDGE_MS))}
-              icon={<FastForward className={BUTTON_ICON} />}
-              label={`${NUDGE_MS / 1000} s`}
-            />
-            <StageButton
-              tone={armed === 'next' ? 'armed' : 'idle'}
-              disabled={!canControl || songIndex >= cues.length - 1}
-              onClick={() => confirm('next', () => jumpTo(songIndex + 1))}
-              icon={<SkipForward className={BUTTON_ICON} />}
-              label={armed === 'next' ? 'Confirm' : 'Next'}
-            />
-            <StageButton
-              tone={armed === 'stop' ? 'armed' : 'danger'}
-              disabled={!canControl || media?.state === 'stopped'}
-              onClick={() => confirm('stop', () => runPlayback(() => mediaAction('stop')))}
-              icon={<Square className={BUTTON_ICON} />}
-              label={armed === 'stop' ? 'Confirm' : 'Stop'}
-            />
-          </div>
-        </>
-      )}
-
-      {(problem || armed) && (
-        <p className={`m-0 shrink-0 text-center text-[13px] ${problem ? 'text-red-400' : 'text-amber-300'}`}>
-          {problem ?? 'Click again to confirm. It changes the show live.'}
-        </p>
-      )}
     </div>
   );
 }
