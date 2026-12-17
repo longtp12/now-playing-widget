@@ -15,6 +15,8 @@ interface NowPlayingWidgetProps {
   style?: WidgetStyle;
   /** Second line of the empty state; names whatever source is being waited on. */
   emptyHint?: string;
+  /** Hide the album line — cue mode's "album" is just the show title, repeated for every song. */
+  showAlbum?: boolean;
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -37,6 +39,7 @@ export function NowPlayingWidget({
   error,
   style = "default",
   emptyHint = "Waiting for scrobbles…",
+  showAlbum = true,
 }: NowPlayingWidgetProps) {
   const dominantColor = useDominantColor(track?.artworkUrl ?? null);
 
@@ -198,7 +201,7 @@ export function NowPlayingWidget({
                 <TrackInfo
                   title={track.title}
                   artist={track.artist}
-                  album={isCompact ? "" : track.album}
+                  album={isCompact || !showAlbum ? "" : track.album}
                   trackId={track.trackId}
                 />
                 <div className="flex items-center gap-2">

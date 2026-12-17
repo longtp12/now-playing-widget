@@ -110,6 +110,7 @@ function NowPlayingCueView({ widgetStyle }: { widgetStyle: WidgetStyle }) {
         error={error}
         style={widgetStyle}
         emptyHint={emptyHint}
+        showAlbum={false}
       />
     </div>
   );
