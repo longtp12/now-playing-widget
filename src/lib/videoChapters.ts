@@ -1,4 +1,5 @@
 import wasmUrl from 'mediainfo.js/MediaInfoModule.wasm?url';
+import { coverThumbnail } from './coverArt';
 
 export interface VideoChapter {
   startMs: number;
@@ -37,6 +38,8 @@ export interface MediaInfo extends VideoChapters {
   title: string;
   artist: string;
   album: string;
+  /** The embedded album cover as a small JPEG `data:` URL, or null (see `coverThumbnail`). */
+  coverUrl: string | null;
 }
 
 function tag(track: Record<string, unknown> | undefined, ...keys: string[]): string {
@@ -49,14 +52,14 @@ function tag(track: Record<string, unknown> | undefined, ...keys: string[]): str
 
 /**
  * Reads a media file's length, chapter markers (MP4 / MOV / MKV / WebM) and title /
- * artist / album tags without decoding it. MediaInfo pulls only the byte ranges it needs
+ * artist / album tags and embedded cover without decoding it. MediaInfo pulls only the byte ranges it needs
  * through `File.slice`, so even a multi-GB file is read in about a second and never
  * leaves the computer. The WebAssembly build is loaded on first use, so it stays out of
  * the overlay pages.
  */
-export async function readMediaInfo(file: File): Promise<MediaInfo> {
+export async function readMediaInfo(file: File, { cover = false }: { cover?: boolean } = {}): Promise<MediaInfo> {
   const { default: mediaInfoFactory } = await import('mediainfo.js');
-  const mediaInfo = await mediaInfoFactory({ format: 'object', locateFile: () => wasmUrl });
+  const mediaInfo = await mediaInfoFactory({ format: 'object', coverData: cover, locateFile: () => wasmUrl });
   try {
     const result = await mediaInfo.analyzeData(
       file.size,
@@ -84,6 +87,7 @@ export async function readMediaInfo(file: File): Promise<MediaInfo> {
       title: tag(tags, 'Title', 'Track'),
       artist: tag(tags, 'Performer', 'Artist', 'Album_Performer'),
       album: tag(tags, 'Album'),
+      coverUrl: cover ? await coverThumbnail(tag(tags, 'Cover_Data'), tag(tags, 'Cover_Mime')) : null,
     };
   } finally {
     mediaInfo.close();

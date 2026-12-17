@@ -10,9 +10,9 @@ import {
   GripVertical,
   Film,
   ImageOff,
+  MonitorPlay,
   Link,
   ListChecks,
-  Hourglass,
   ListMusic,
   LoaderCircle,
   Pause,
@@ -55,7 +55,6 @@ import {
   isPlaylistShow,
   playlistRowsToCues,
   DEFAULT_TRANSITION,
-  describeTransition,
   withPlaylistTimes,
   isBreakCue,
   splitArtistTitle,
@@ -98,7 +97,6 @@ import { useGuestObsScenes, type GuestObsScenes } from '../hooks/useGuestObsScen
 import { GuestObsSection } from '../components/GuestObsSection';
 import { GuestSubtitlesSection } from '../components/GuestSubtitlesSection';
 import type { Cue, CuePlayer, CueShow, CueShowKind, CueTransition } from '../types/cue';
-import { effectiveTransition } from '../lib/playlistPlayer';
 import type { PlaylistPlayer, PlaylistWait } from '../hooks/usePlaylistPlayer';
 import {
   DndContext,
@@ -114,6 +112,10 @@ import { CSS } from '@dnd-kit/utilities';
 import { CueSubtitlesSection } from '../components/CueSubtitlesSection';
 import { CueLineupEditor, RoleDatalist, RoleInput } from '../components/CueLineupEditor';
 import { BreakLengthField, CuePlaylistEditor } from '../components/CuePlaylistEditor';
+import { CueNowNext } from '../components/CueNowNext';
+import { isEmbeddedArt } from '../lib/coverArt';
+import { LEAD_IN_MS, LEAD_IN_STORAGE_KEY, NUDGE_MS, loadConnection, loadFlag, storeConnection, storeFlag } from '../lib/cuePrefs';
+import { useTicker } from '../hooks/useTicker';
 import { CuePlayerPanel, MusicFolderPicker } from '../components/CuePlayerPanel';
 import { CueProgressBar } from '../components/CueProgressBar';
 import { CueTransitionPicker } from '../components/CueTransitionPicker';
@@ -185,64 +187,16 @@ function formatClock(ms: number, seconds = false): string {
 
 // ── Saved connection settings (per browser convenience only) ─────────────────
 
-const CONN_STORAGE_KEY = 'cueControl.obsConnection';
-
-function loadConnection(): ObsConnection {
-  try {
-    const raw = localStorage.getItem(CONN_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<ObsConnection>;
-      return {
-        port: typeof parsed.port === 'number' ? parsed.port : DEFAULT_OBS_PORT,
-        password: typeof parsed.password === 'string' ? parsed.password : '',
-      };
-    }
-  } catch {
-    // Storage blocked or corrupt: fall back to the defaults.
-  }
-  return { port: DEFAULT_OBS_PORT, password: '' };
-}
-
-function storeConnection(conn: ObsConnection) {
-  try {
-    localStorage.setItem(CONN_STORAGE_KEY, JSON.stringify(conn));
-  } catch {
-    // Not remembering it is fine.
-  }
-}
-
 // ── Playback preferences (per browser convenience only) ──────────────────────
 
-const LEAD_IN_STORAGE_KEY = 'cueControl.leadIn';
 const AUTO_SCENE_STORAGE_KEY = 'cueControl.autoScene';
 const HELPER_NAME_STORAGE_KEY = 'cueControl.helperName';
-/** How far before a song's start a jump lands, so the song doesn't start mid-beat. */
-const LEAD_IN_MS = 2_000;
 /** How long after a jump to read back where OBS started, and how far off counts as a miss. */
 const JUMP_CHECK_DELAY_MS = 1_200;
 const JUMP_TOLERANCE_MS = 300;
-/** How long a first click stays armed, waiting for the confirming second click. */
-const NUDGE_MS = 10_000;
 /** Stable stand-in while no show is loaded, so effects keyed on the cues don't re-run every render. */
 const NO_CUES: Cue[] = [];
 const NO_PLAYERS: CuePlayer[] = [];
-
-function loadFlag(key: string, fallback: boolean): boolean {
-  try {
-    const value = localStorage.getItem(key);
-    return value === null ? fallback : value === 'on';
-  } catch {
-    return fallback;
-  }
-}
-
-function storeFlag(key: string, on: boolean) {
-  try {
-    localStorage.setItem(key, on ? 'on' : 'off');
-  } catch {
-    // Not remembering it is fine.
-  }
-}
 
 function isHttpUrl(value: string): boolean {
   try {
@@ -251,16 +205,6 @@ function isHttpUrl(value: string): boolean {
   } catch {
     return false;
   }
-}
-
-/** Ticks once per `ms` while `active`, to keep live time readouts moving. */
-function useTicker(active: boolean, ms: number) {
-  const [, setTick] = useState(0);
-  useEffect(() => {
-    if (!active) return;
-    const id = setInterval(() => setTick((n) => n + 1), ms);
-    return () => clearInterval(id);
-  }, [active, ms]);
 }
 
 // ── Artwork cell ──────────────────────────────────────────────────────────────
@@ -274,21 +218,23 @@ function ArtworkInput({
   readonly disabled: boolean;
   readonly onSave: (artUrl: string | null) => void;
 }) {
-  const [draft, setDraft] = useState(cue.artUrl ?? '');
+  // A cover read from the song file isn't a URL to edit: the field stays empty for pasting one over it.
+  const embedded = isEmbeddedArt(cue.artUrl);
+  const [draft, setDraft] = useState(embedded ? '' : (cue.artUrl ?? ''));
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   // Follow saves made elsewhere (another panel, a re-upload) when not mid-edit.
   const [lastSaved, setLastSaved] = useState(cue.artUrl);
   if (cue.artUrl !== lastSaved) {
     setLastSaved(cue.artUrl);
-    setDraft(cue.artUrl ?? '');
+    setDraft(isEmbeddedArt(cue.artUrl) ? '' : (cue.artUrl ?? ''));
   }
 
   const trimmed = draft.trim();
   const invalid = trimmed !== '' && !isHttpUrl(trimmed);
-  const preview = trimmed && !invalid ? trimmed : null;
+  const preview = trimmed && !invalid ? trimmed : embedded ? cue.artUrl : null;
 
   function commit() {
-    if (invalid) return;
+    if (invalid || (embedded && !trimmed)) return;
     const next = trimmed || null;
     if (next !== cue.artUrl) onSave(next);
   }
@@ -310,7 +256,7 @@ function ArtworkInput({
       <input
         value={draft}
         disabled={disabled}
-        placeholder="https://… artwork URL"
+        placeholder={embedded ? 'Cover from the song file · paste a URL to replace' : 'https://… artwork URL'}
         aria-label={`Artwork URL for ${cue.title}`}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
@@ -319,6 +265,18 @@ function ArtworkInput({
         }}
         className={`${FIELD_BASE} w-full text-[13px] ${invalid ? 'text-red-400' : 'text-white'}`}
       />
+      {embedded && !trimmed && (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => onSave(null)}
+          aria-label={`Remove the cover for ${cue.title}`}
+          title="Remove the cover from the song file"
+          className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-[#888] enabled:hover:text-white disabled:cursor-default disabled:opacity-40"
+        >
+          <X size={14} />
+        </button>
+      )}
     </div>
   );
 }
@@ -1088,7 +1046,7 @@ function CueControlPanel({
       if (!next) return;
       const { file, row } = next;
       try {
-        const info = await readMediaInfo(file);
+        const info = await readMediaInfo(file, { cover: true });
         setDraft((d) => {
           if (!d) return d;
           return {
@@ -1102,6 +1060,7 @@ function CueControlPanel({
                 artist: !typed && info.artist ? info.artist : r.artist,
                 title: !typed && info.title ? info.title : r.title,
                 album: r.album || info.album,
+                artUrl: r.artUrl || info.coverUrl,
                 file: { path: r.file?.path ?? '', durationMs: info.durationMs },
               };
             }),
@@ -1422,38 +1381,6 @@ function CueControlPanel({
   const heldNext = playlistWait?.kind === 'hold' ? cues[playlistWait.nextIndex - 1]?.next : undefined;
   const breakLeadInMs = heldNext?.type === 'hold' ? heldNext.ms : 0;
 
-  /** What happens after the playing song, for the Playback section. */
-  function playlistStatus(): string | null {
-    if (!playlist) return null;
-    if (playlistWait?.kind === 'gap') {
-      const left = Math.max(0, Math.ceil((playlistWait.until - Date.now()) / 1000));
-      return `${playlistWait.leadIn ? 'Lead-in' : 'Gap'} · song ${numbers[playlistWait.nextIndex] ?? playlistWait.nextIndex + 1} starts in ${left} s`;
-    }
-    if (playlistWait?.kind === 'hold') {
-      const nextCue = cues[playlistWait.nextIndex];
-      const lead = breakLeadInMs > 0 ? ` after a ${Number((breakLeadInMs / 1000).toFixed(1))} s lead-in` : '';
-      return `Break · Play starts ${nextCue?.blank ? 'the next blank' : `song ${numbers[playlistWait.nextIndex]}: ${nextCue?.title ?? ''}`}${lead}`;
-    }
-    const cue = cues[currentIndex];
-    const after = cues[currentIndex + 1];
-    if (!cue || !after || media?.ended || media?.state === 'stopped') return null;
-    if (isBreakCue(after)) {
-      return after.breakMs
-        ? `Then a ${formatCueTime(after.breakMs)} blank, then the next song`
-        : 'Then a blank: the music stops until Play';
-    }
-    const t = effectiveTransition(cue);
-    const what = after.blank ? 'the next blank' : `song ${numbers[currentIndex + 1]}`;
-    if (t.type === 'hold') {
-      const lead = t.ms > 0 ? ` after a ${Number((t.ms / 1000).toFixed(1))} s lead-in` : '';
-      return `Then a break: stops after this song, Play starts ${what}${lead}`;
-    }
-    if (t.type === 'gap') return `Then a ${describeTransition(t)}, then ${what}`;
-    const at = t.type === 'crossfade' ? after.startMs : cue.startMs + (cue.file?.durationMs ?? 0);
-    const left = cursor !== null ? formatCueTime(Math.max(0, at - cursor)) : '';
-    return `${t.type === 'crossfade' ? describeTransition(t) : 'Cold start'} into ${what}${left ? ` in ${left}` : ''}`;
-  }
-
   function togglePlay() {
     if (!media) return;
     if (media.state === 'playing') runPlayback(() => mediaAction('pause'));
@@ -1539,6 +1466,18 @@ function CueControlPanel({
             <div className="flex flex-wrap items-center justify-between gap-x-3">
               <SectionLabel>Playback</SectionLabel>
               <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+                {mode === 'host' && (
+                  <a
+                    href="/cue/stage"
+                    target="_blank"
+                    rel="noreferrer"
+                    title="Open the playback view for the monitor you watch while performing"
+                    className="flex items-center gap-1.5 text-xs text-[#aaa] no-underline hover:text-white"
+                  >
+                    <MonitorPlay size={14} />
+                    Stage view
+                  </a>
+                )}
                 <label className="flex cursor-pointer items-center gap-1.5 text-xs text-[#aaa]">
                   <input
                     type="checkbox"
@@ -1564,61 +1503,33 @@ function CueControlPanel({
                 )}
               </div>
             </div>
-            {autoScene && (
-              <p className="m-0 mb-2 text-xs text-[#888]">
-                {studioMode
-                  ? 'Studio Mode is on: each cue puts its scene in Preview, then transitions. '
-                  : 'Each cue with a scene switches Program when it starts. '}
-                {mode === 'host'
-                  ? 'Switching only happens while this page is open. Keep it visible, or add it to OBS as a Custom Browser Dock: background tabs can delay switches.'
-                  : "Switching is done by the streamer's panel, so it keeps working if you close this page."}
-              </p>
-            )}
-            {playlist && (
-              <p className="m-0 mb-2 text-xs text-[#888]">
-                Each song leads into the next as its Into next setting says (song list below).
-                {mode === 'host'
-                  ? drivingPlaylist
-                    ? ' This tab plays the songs and runs the fades, so keep it open.'
-                    : ' The controls here go to the control panel that plays the audio (see Player above).'
-                  : " The streamer's panel plays the songs and runs the fades."}
-              </p>
-            )}
-            {playlistStatus() && (
-              <div className="mb-2 flex flex-wrap items-center gap-2">
-                <p className={`m-0 flex items-center gap-1.5 text-[13px] ${playlistWait ? 'text-amber-300' : 'text-[#aaa]'}`}>
-                  {playlistWait && <Hourglass size={14} />}
-                  {playlistStatus()}
-                </p>
-                {playlistWait && (
-                  <button type="button" onClick={() => runPlayback(() => mediaAction('play'))} className={PRIMARY_BUTTON}>
-                    <Play size={14} />
-                    {playlistWait.kind === 'hold' && breakLeadInMs > 0 ? 'Play' : 'Start now'}
-                  </button>
-                )}
-                {playlistWait?.kind === 'gap' && (
-                  <button type="button" onClick={() => runPlayback(() => mediaAction('pause'))} className={GHOST_BUTTON}>
-                    <Pause size={14} />
-                    Hold
-                  </button>
-                )}
-              </div>
-            )}
-            <p className="m-0 mb-3 text-[13px] text-[#aaa]">
-              {media?.ended && currentIndex >= 0
-                ? currentIndex + 1 < cues.length
-                  ? `${cues[currentIndex].blank ? 'Blank' : `Song ${numbers[currentIndex]}`} ended · Play starts ${
-                      cues[currentIndex + 1].blank ? 'the next blank' : `song ${numbers[currentIndex + 1]}: ${cues[currentIndex + 1].title}`
-                    }`
-                  : 'Last song ended'
-                : currentIndex >= 0
-                ? cues[currentIndex].blank
-                  ? `Blank${cues[currentIndex].title ? `: ${cues[currentIndex].title}` : ''} · overlays hidden`
-                  : `Song ${numbers[currentIndex]} of ${songCount}: ${cues[currentIndex].title}`
-                : cues.length > 0
-                  ? 'Before the first song'
-                  : 'No cue sheet loaded'}
-            </p>
+            <CueNowNext
+              cues={cues}
+              players={players}
+              numbers={numbers}
+              songCount={songCount}
+              currentIndex={currentIndex}
+              cursorMs={cursor}
+              media={media}
+              wait={playlistWait}
+              playlist={playlist}
+              actions={
+                playlistWait && (
+                  <>
+                    <button type="button" onClick={() => runPlayback(() => mediaAction('play'))} className={PRIMARY_BUTTON}>
+                      <Play size={14} />
+                      {playlistWait.kind === 'hold' && breakLeadInMs > 0 ? 'Play' : 'Start now'}
+                    </button>
+                    {playlistWait.kind === 'gap' && (
+                      <button type="button" onClick={() => runPlayback(() => mediaAction('pause'))} className={GHOST_BUTTON}>
+                        <Pause size={14} />
+                        Hold
+                      </button>
+                    )}
+                  </>
+                )
+              }
+            />
             <CueProgressBar
               cues={cues}
               currentIndex={currentIndex}
@@ -1704,6 +1615,26 @@ function CueControlPanel({
                 ? 'Click again to confirm. The video changes live on stream.'
                 : 'Jumps and Stop need a second click to confirm.'}
             </p>
+            {autoScene && (
+              <p className="mt-2 mb-0 text-xs text-[#888]">
+                {studioMode
+                  ? 'Studio Mode is on: each cue puts its scene in Preview, then transitions. '
+                  : 'Each cue with a scene switches Program when it starts. '}
+                {mode === 'host'
+                  ? 'Switching only happens while this page is open. Keep it visible, or add it to OBS as a Custom Browser Dock: background tabs can delay switches.'
+                  : "Switching is done by the streamer's panel, so it keeps working if you close this page."}
+              </p>
+            )}
+            {playlist && (
+              <p className="mt-2 mb-0 text-xs text-[#888]">
+                Each song leads into the next as its Into next setting says (song list below).
+                {mode === 'host'
+                  ? drivingPlaylist
+                    ? ' This tab plays the songs and runs the fades, so keep it open.'
+                    : ' The controls here go to the control panel that plays the audio (see Player above).'
+                  : " The streamer's panel plays the songs and runs the fades."}
+              </p>
+            )}
             {playbackError && <p className="mt-2 mb-0 text-xs text-red-400">{playbackError}</p>}
             {playlistError && <p className="mt-2 mb-0 text-xs text-red-400">{playlistError}</p>}
             {jumpNote && <p className="mt-2 mb-0 text-xs text-amber-400">{jumpNote}</p>}

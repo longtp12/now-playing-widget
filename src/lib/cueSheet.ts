@@ -1,5 +1,6 @@
 import type { Cue, CueFile, CuePlayer, CueShow, CueShowKind, CueTransition } from '../types/cue';
 import type { SetlistSong } from '../types/upnext';
+import { sharedArtUrl } from './coverArt';
 import { songKey } from './rediscoverIO';
 
 export interface CueParseError {
@@ -445,7 +446,8 @@ export function formatCueSheet(name: string, cues: Cue[], players: ReadonlyArray
     lines.push(`    TITLE ${cueField(cue.title)}`);
     if (cue.blank) lines.push('    REM BLANK');
     if (cue.artist && !cue.blank) lines.push(`    PERFORMER ${cueField(cue.artist)}`);
-    if (cue.artUrl && !cue.blank) lines.push(`    REM ARTWORK ${cueField(cue.artUrl)}`);
+    const artUrl = sharedArtUrl(cue.artUrl);
+    if (artUrl && !cue.blank) lines.push(`    REM ARTWORK ${cueField(artUrl)}`);
     if (cue.scene) lines.push(`    REM SCENE ${cueField(cue.scene)}`);
     for (const p of players) {
       const role = cue.roles[p.id];
@@ -494,7 +496,7 @@ export function formatCueSheetCsv(cues: Cue[], players: ReadonlyArray<CuePlayer>
       cue.title,
       cue.blank ? '' : cue.album,
       cue.blank ? 'yes' : '',
-      cue.blank ? '' : (cue.artUrl ?? ''),
+      cue.blank ? '' : (sharedArtUrl(cue.artUrl) ?? ''),
       cue.scene ?? '',
       ...(playlist
         ? [
@@ -606,6 +608,14 @@ export function cueToSetlistSong(cue: Cue): SetlistSong {
 export function songNumbers(cues: ReadonlyArray<{ blank: boolean }>): (number | null)[] {
   let n = 0;
   return cues.map((c) => (c.blank ? null : ++n));
+}
+
+/** How long `cues[index]` lasts on the timeline: its file, else until the next cue (or the end of the show). */
+export function cueLengthMs(cues: readonly Cue[], index: number, totalMs: number | null): number {
+  const cue = cues[index];
+  if (cue.file) return cue.file.durationMs;
+  const end = cues[index + 1]?.startMs ?? totalMs ?? cue.startMs;
+  return Math.max(0, end - cue.startMs);
 }
 
 /** Index of the cue playing at `cursorMs`, or -1 before the first cue starts. */

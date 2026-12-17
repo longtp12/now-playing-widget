@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase, supabaseConfigured } from '../lib/supabaseClient';
 import { isPlaylistShow, samePath, toCueShow, withPlaylistTimes } from '../lib/cueSheet';
+import { isEmbeddedArt } from '../lib/coverArt';
 import { toCueSubtitles, toSubtitleStyle } from '../lib/subtitles';
 import { decodeTransfer, encodeTransfer, hashString, TransferAssembler } from '../lib/cueRemoteTransfer';
 import {
@@ -81,6 +82,15 @@ function validateRemoteSubtitles(value: unknown): CueSubtitles {
 }
 
 /**
+ * The show as helpers get it: embedded covers dropped. The state goes out on every
+ * playback change, and a few covers would push it past the channel's message size.
+ */
+function withoutEmbeddedArt(show: CueShow | null): CueShow | null {
+  if (!show?.cues.some((c) => isEmbeddedArt(c.artUrl))) return show;
+  return { ...show, cues: show.cues.map((c) => (isEmbeddedArt(c.artUrl) ? { ...c, artUrl: null } : c)) };
+}
+
+/**
  * A helper's playlist, checked against the one in OBS. A helper can reorder, retitle or
  * drop the streamer's song files and change how songs lead into each other, but can't
  * add a path: their browser can't see the streamer's music folder. Lengths and the folder
@@ -97,7 +107,9 @@ function withHostFiles(next: CueShow, current: CueShow | null): CueShow {
     }
     const file = cue.file && known.find((f) => samePath(f.path, cue.file?.path ?? ''));
     if (!file) throw new Error(`"${cue.title || 'A song'}" points at a file that isn't in the streamer's playlist`);
-    return { ...cue, file: { ...file } };
+    // Helpers get no embedded covers (see `withoutEmbeddedArt`): keep the streamer's.
+    const cover = cue.artUrl ? null : current.cues.find((c) => c.file && samePath(c.file.path, file.path))?.artUrl;
+    return { ...cue, file: { ...file }, ...(isEmbeddedArt(cover) ? { artUrl: cover } : {}) };
   });
   const show: CueShow = { ...next, cues: withPlaylistTimes(cues) };
   if (current.folder) show.folder = current.folder;
@@ -393,7 +405,7 @@ export function useCueRoomHost({
       const channel = channelRef.current;
       if (!channel || !actingRef.current) return;
       const payload: RemoteState = {
-        show,
+        show: withoutEmbeddedArt(show),
         showLoaded,
         media,
         mediaError,

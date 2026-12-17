@@ -1,14 +1,6 @@
-import { crossfadeOverlapMs, formatCueTime } from '../lib/cueSheet';
+import { crossfadeOverlapMs, cueLengthMs, formatCueTime } from '../lib/cueSheet';
 import type { PlaylistWait } from '../lib/playlistPlayer';
 import type { Cue } from '../types/cue';
-
-/** How long `cues[index]` lasts on the timeline: its file, else until the next cue (or the end of the show). */
-function cueLengthMs(cues: Cue[], index: number, totalMs: number | null): number {
-  const cue = cues[index];
-  if (cue.file) return cue.file.durationMs;
-  const end = cues[index + 1]?.startMs ?? totalMs ?? cue.startMs;
-  return Math.max(0, end - cue.startMs);
-}
 
 function percent(part: number, whole: number): string {
   return `${whole > 0 ? Math.min(Math.max((part / whole) * 100, 0), 100) : 0}%`;
@@ -85,10 +77,9 @@ export function CueProgressBar({ cues, currentIndex, cursorMs, playing, ended, w
                 {formatCueTime(shownElapsed)} / {formatCueTime(lengthMs)}
               </span>
             </span>
-            <span className="font-mono">
-              {fadeMs > 0 && <span className="mr-2 text-amber-300/80">fade {Number((fadeMs / 1000).toFixed(1))} s</span>}-
-              {formatCueTime(Math.max(0, lengthMs - shownElapsed))}
-            </span>
+            {fadeMs > 0 && (
+              <span className="font-mono text-amber-300/80">fade {Number((fadeMs / 1000).toFixed(1))} s</span>
+            )}
           </div>
         </>
       )}

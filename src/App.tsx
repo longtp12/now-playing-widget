@@ -18,6 +18,7 @@ import { CountdownControl } from "./pages/CountdownControl";
 import { StreamBannerOverlay } from "./pages/StreamBannerOverlay";
 import { StreamBannerControl } from "./pages/StreamBannerControl";
 import { CueControl } from "./pages/CueControl";
+import { CueStage } from "./pages/CueStage";
 import { CueSubtitlesOverlay } from "./pages/CueSubtitlesOverlay";
 import type { NowPlayingTrack } from "./hooks/useLastFmNowPlaying";
 
@@ -181,6 +182,7 @@ function App() {
       <Route path="/stream-banner" element={<StreamBannerOverlay />} />
       {/* No RequireAuth: the cue panel only talks to the visitor's own local OBS. */}
       <Route path="/cue/control" element={<CueControl />} />
+      <Route path="/cue/stage" element={<CueStage />} />
       <Route path="/cue/subtitles" element={<CueSubtitlesOverlay />} />
       <Route
         path="/stream-banner/control"
