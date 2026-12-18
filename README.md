@@ -73,7 +73,7 @@ The control panel (`/up-next/control`) always manages the same set list regardle
 
 | Param | Values | Effect |
 |---|---|---|
-| `?style=` | `default` (default), `compact`, `overlay` | Visual variant — replaces the old `?mode=` visual param |
+| `?style=` | `default` (default), `compact`, `overlay`, `neon` (Now Playing only) | Visual variant — replaces the old `?mode=` visual param |
 | `?mode=` | *(absent)*, `setlist`, `extension` or `cue` | Data source — absent = Last.fm / set list index 0; `setlist` = set list index 0 or 1; `extension` = the browser extension (Now Playing only, see below); `cue` = an OBS show video plus a cue sheet (see [Cue Mode](#cue-mode-live-show-from-an-obs-video)) |
 
 Params are independent and combinable:
@@ -83,6 +83,7 @@ Params are independent and combinable:
 /?style=compact             → Now Playing, compact card, Last.fm source
 /?mode=setlist              → Now Playing, default style, set list songs[0]
 /?style=compact&mode=setlist → Now Playing, compact card, set list songs[0]
+/?style=neon&mode=setlist   → Now Playing, neon tube card, set list songs[0] (browser source 476×248 or larger, so the glow isn't cut off)
 
 /up-next                    → Up Next overlay, set list songs[0]
 /up-next?mode=setlist       → Up Next overlay, set list songs[1]

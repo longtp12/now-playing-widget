@@ -3,6 +3,7 @@ import { AlbumArt } from "./AlbumArt";
 import { TrackInfo } from "./TrackInfo";
 import { PlaybackStatusIndicator } from "./PlaybackStatusIndicator";
 import { BlurredArtBackground } from "./BlurredArtBackground";
+import { NeonNowPlayingCard } from "./NeonNowPlayingCard";
 import { NowPlayingProgress } from "./NowPlayingProgress";
 import { useDominantColor } from "../hooks/useDominantColor";
 import type { NowPlayingTrack } from "../hooks/useLastFmNowPlaying";
@@ -32,6 +33,7 @@ const STATUS_LABELS: Record<string, string> = {
  *   default  — full card with glow, all info visible
  *   compact  — smaller disc + card, album line hidden
  *   overlay  — no card chrome (transparent), floats directly on stream canvas
+ *   neon     — black card with a pulsing neon tube as its border (NeonNowPlayingCard)
  */
 export function NowPlayingWidget({
   track,
@@ -42,6 +44,19 @@ export function NowPlayingWidget({
   showAlbum = true,
 }: NowPlayingWidgetProps) {
   const dominantColor = useDominantColor(track?.artworkUrl ?? null);
+
+  if (style === "neon") {
+    return (
+      <NeonNowPlayingCard
+        track={track}
+        isLoading={isLoading}
+        error={error}
+        emptyHint={emptyHint}
+        showAlbum={showAlbum}
+        dominantColor={dominantColor}
+      />
+    );
+  }
 
   const glowRgb = dominantColor ?? [56, 136, 255];
   const glowAlpha = (a: number) =>

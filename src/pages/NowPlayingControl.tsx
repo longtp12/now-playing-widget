@@ -39,6 +39,7 @@ const OVERLAY_STYLES = [
   { label: 'Default', query: '' },
   { label: 'Compact', query: '&style=compact' },
   { label: 'Overlay', query: '&style=overlay' },
+  { label: 'Neon', query: '&style=neon' },
 ] as const;
 
 /** "12s ago" / "3m ago", re-rendered by the caller every second. */

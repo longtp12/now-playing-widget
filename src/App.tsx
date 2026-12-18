@@ -23,11 +23,19 @@ import { CueSubtitlesOverlay } from "./pages/CueSubtitlesOverlay";
 import { AmperoTones } from "./pages/AmperoTones";
 import type { NowPlayingTrack } from "./hooks/useLastFmNowPlaying";
 
-/** Visual-variant param: ?style=default|compact|overlay */
-export type WidgetStyle = "default" | "compact" | "overlay";
+/** Visual-variant param: ?style=default|compact|overlay|neon */
+export type WidgetStyle = "default" | "compact" | "overlay" | "neon";
+
+/** Page padding per style; neon needs more so its glow isn't cut off at the source's edge. */
+const PAGE_PADDING: Record<WidgetStyle, string> = {
+  default: "p-6",
+  compact: "p-6",
+  overlay: "p-0",
+  neon: "p-12",
+};
 
 function pageClass(widgetStyle: WidgetStyle) {
-  return `flex items-center justify-center bg-transparent ${widgetStyle === "overlay" ? "p-0" : "p-6"}`;
+  return `flex items-center justify-center bg-transparent ${PAGE_PADDING[widgetStyle] ?? PAGE_PADDING.default}`;
 }
 
 // ── Now Playing: Last.fm mode (default) ─────────────────────────────────────
@@ -118,7 +126,7 @@ function NowPlayingCueView({ widgetStyle }: { widgetStyle: WidgetStyle }) {
 
 function NowPlayingPage() {
   const params = new URLSearchParams(window.location.search);
-  // ?style=  → visual variant (default | compact | overlay)
+  // ?style=  → visual variant (default | compact | overlay | neon)
   const widgetStyle = (params.get("style") ?? "default") as WidgetStyle;
   // ?mode=setlist → source from set list instead of Last.fm
   // ?mode=extension → source from the browser extension (YouTube / YouTube Music)
